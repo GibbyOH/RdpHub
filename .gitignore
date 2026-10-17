@@ -1,0 +1,19 @@
+# Build output
+bin/
+obj/
+publish/
+dist/
+dist-arm64/
+installer/Output/
+*.user
+*.suo
+.vs/
+TestResults/
+
+# Local data that must never be committed
+library*.json
+settings.json
+*.rdpbackup
+*.rdp
+*.tmp
+*.bak

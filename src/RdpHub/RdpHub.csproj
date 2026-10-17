@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>true</ApplicationVisualStyles>
+    <AssemblyTitle>RDP Hub</AssemblyTitle>
+    <Product>RDP Hub</Product>
+    <Version>1.0.1</Version>
+    <!-- Regenerate with tools/make-icon.ps1. -->
+    <ApplicationIcon>Assets\RdpHub.ico</ApplicationIcon>
+    <!-- x64 by default; "-r win-arm64" builds the native Snapdragon version. The process must match the
+         installed RDP ActiveX control, so the app is never AnyCPU. RdpHub.Core stays AnyCPU (don't pass a
+         global -p:PlatformTarget: it flows into referenced projects). -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <PlatformTarget Condition="'$(RuntimeIdentifier)' == 'win-arm64'">ARM64</PlatformTarget>
+    <PlatformTarget Condition="'$(RuntimeIdentifier)' != 'win-arm64'">x64</PlatformTarget>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\RdpHub.Core\RdpHub.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\RdpHub.ico" LogicalName="RdpHub.ico" />
+  </ItemGroup>
+
+  <!-- Interop for mstscax.dll, generated with: AxImp.exe C:\Windows\System32\mstscax.dll -->
+  <ItemGroup>
+    <Reference Include="MSTSCLib">
+      <HintPath>..\..\interop\MSTSCLib.dll</HintPath>
+      <EmbedInteropTypes>false</EmbedInteropTypes>
+    </Reference>
+    <Reference Include="AxMSTSCLib">
+      <HintPath>..\..\interop\AxMSTSCLib.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+</Project>
