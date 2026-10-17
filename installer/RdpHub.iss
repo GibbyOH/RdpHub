@@ -22,7 +22,8 @@ AppId={{6F3B2C1E-8A4D-4E7B-9C21-5D0F7A9B3E12}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher={#AppName}
+AppPublisher=Joshua L. Gibson
+AppCopyright=Copyright (c) 2026 Joshua L. Gibson
 VersionInfoVersion={#AppVersion}
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
@@ -41,6 +42,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 WizardStyle=modern
 SetupIconFile=..\src\RdpHub\Assets\RdpHub.ico
+; Shown as an "I accept" page during setup.
+LicenseFile=..\LICENSE
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
 OutputDir=Output
@@ -71,6 +74,8 @@ Source: "{#SourceArm64}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdir
 Source: "{#SourceX64}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: not IsArm64
 Source: "{#SourceArm64}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: IsArm64
 #endif
+
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"

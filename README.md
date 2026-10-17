@@ -101,3 +101,7 @@ Evidence came from the installed package and its data folder. Nothing in Windows
 
 - `src/RdpHub.Core`: models, storage, importers, subnet/RDP scanner, sorting and filtering. UI-free, covered by `tests/RdpHub.Core.Tests`.
 - `src/RdpHub`: the WinForms app. It embeds `mstscax.dll` through `interop/` (generated with `AxImp.exe C:\Windows\System32\mstscax.dll`).
+
+## License
+
+RDP Hub is free to download and use, for personal or business use, and you may share unmodified copies. It isn't open source: you may not modify it, reuse its code, or distribute changed versions. See [LICENSE](LICENSE) for the full terms.

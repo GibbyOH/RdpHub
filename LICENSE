@@ -1,0 +1,49 @@
+RDP Hub License
+
+Copyright (c) 2026 Joshua L. Gibson. All rights reserved.
+
+RDP Hub ("the Software") is free to download and use. Its source code is published so that it can be
+read and reviewed; it is not open source.
+
+1. Permitted use
+   You may, free of charge:
+   a. download, install and use the Software on any number of computers, for personal or business use;
+   b. share exact, unmodified copies of the official installers or source code, free of charge, provided
+      this license is included.
+
+2. Restrictions
+   You may not, in whole or in part:
+   a. modify, adapt, translate, or create derivative works of the Software or its source code;
+   b. distribute, publish, or make available any modified version of the Software;
+   c. copy or reuse the source code, or any portion of it, in any other software or project;
+   d. sell, rent, lease, sublicense, or charge any fee for the Software or for copies of it;
+   e. decompile, disassemble, or reverse engineer the Software, except to the extent that applicable law
+      expressly permits it despite this restriction;
+   f. remove or alter this license or any copyright notice.
+
+   Reading the source code, and building it unmodified for your own use, is permitted.
+
+3. Contributions
+   Suggestions and bug reports are welcome through the project's GitHub issues. The copyright holder may
+   use any suggestion freely, without obligation.
+
+4. Third-party components
+   The Software includes components owned by others, such as the .NET runtime (MIT License) and interop
+   assemblies for the Windows Remote Desktop control. Those components remain under their own licenses.
+
+5. No warranty
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+   LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+   YOU USE IT AT YOUR OWN RISK, INCLUDING ITS REMOTE ACTIONS (SUCH AS RESTART, SHUT DOWN, SIGN OUT AND
+   RUN COMMAND), WHICH ACT ON THE COMPUTERS YOU CHOOSE.
+
+6. Limitation of liability
+   IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+   AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
+   THE USE OF OR OTHER DEALINGS IN THE SOFTWARE.
+
+7. Termination
+   This license ends automatically if you break any of its terms. You must then stop using the Software
+   and delete your copies.
+
+Any rights not expressly granted here are reserved by the copyright holder.

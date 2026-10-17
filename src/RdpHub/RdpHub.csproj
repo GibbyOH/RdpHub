@@ -11,6 +11,9 @@
     <AssemblyTitle>RDP Hub</AssemblyTitle>
     <Product>RDP Hub</Product>
     <Version>1.0.1</Version>
+    <Authors>Joshua L. Gibson</Authors>
+    <Company>Joshua L. Gibson</Company>
+    <Copyright>Copyright (c) 2026 Joshua L. Gibson</Copyright>
     <!-- Regenerate with tools/make-icon.ps1. -->
     <ApplicationIcon>Assets\RdpHub.ico</ApplicationIcon>
     <!-- x64 by default; "-r win-arm64" builds the native Snapdragon version. The process must match the
