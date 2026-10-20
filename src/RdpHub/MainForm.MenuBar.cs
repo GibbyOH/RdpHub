@@ -34,6 +34,7 @@ public sealed partial class MainForm
         FluentMenu.Item("Restore from backup…", Glyph.Import, (_, _) => _ = RestoreLibraryAsync()),
         new ToolStripSeparator(),
         FluentMenu.Item("Script library…", Glyph.CommandPrompt, (_, _) => ShowScriptLibrary()),
+        FluentMenu.Item("Agent access (MCP)…", Glyph.Remote, (_, _) => OpenAgentSettings()),
         FluentMenu.Item("Settings…", Glyph.Settings, (_, _) => OpenSettings()),
         new ToolStripSeparator(),
         FluentMenu.Item("Exit", Glyph.Close, (_, _) => Close()),

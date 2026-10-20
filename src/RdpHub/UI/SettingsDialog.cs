@@ -77,6 +77,11 @@ public sealed class SettingsDialog : DialogBase
             : _groups.ToList().FindIndex(g => g.Id == settings.HyperVHostGroupId) + 2;
         _hostGroup.SetItems(hostChoices, Math.Max(0, selected));
 
+        AddSection("AI agents");
+        AddNote(settings.AgentServerEnabled
+            ? $"Agent access (MCP) is on, port {settings.AgentServerPort}. Change it in File → Agent access (MCP)."
+            : "Agent access (MCP) is off. Turn it on and choose what agents can do in File → Agent access (MCP).");
+
         AddSection("Keyboard shortcuts");
         AddNote($"{settings.Hotkeys.PreviousSession}  previous session\n{settings.Hotkeys.NextSession}  next session\n" +
             $"{settings.Hotkeys.ToggleSidebar}  session switcher\nCtrl+Alt+Break  full screen\n" +

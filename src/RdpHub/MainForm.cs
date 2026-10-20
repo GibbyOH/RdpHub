@@ -66,6 +66,10 @@ public sealed partial class MainForm : Form
             ImportAll(showSummary: true);
         }
         StartStatusChecks();
+        if (_settings.AgentServerEnabled)
+        {
+            _ = ApplyAgentServerAsync();
+        }
         if (_settings.ScanOnStartup)
         {
             _ = ScanNetworkAsync(interactive: false);
@@ -82,6 +86,7 @@ public sealed partial class MainForm : Form
         }
         _scanCancellation?.Cancel();
         StopStatusChecks();
+        StopAgentServer();
         DisconnectAll();
         SaveSettings(_settings with { LastSelectedGroup = _filter.Serialize() });
         base.OnFormClosing(e);

@@ -60,8 +60,7 @@ public abstract class DialogBase : Form
         var cancel = FluentButton.Create("Cancel", null, (_, _) => { DialogResult = DialogResult.Cancel; Close(); });
         foreach (var button in new[] { ok, cancel })
         {
-            button.AutoSize = false;
-            button.Size = new Size(Ui.Scale(this, 120), Ui.Scale(this, 32));
+            SizeFooterButton(button);
         }
         var buttons = _buttons = new FlowLayoutPanel
         {
@@ -169,10 +168,17 @@ public abstract class DialogBase : Form
     protected void AddFooterButton(string text, DialogResult result)
     {
         var button = FluentButton.Create(text, null, (_, _) => { DialogResult = result; Close(); });
-        button.AutoSize = false;
-        button.Size = new Size(Ui.Scale(this, 120), Ui.Scale(this, 32));
+        SizeFooterButton(button);
         button.Margin = new Padding(0, 0, Ui.Scale(this, 8), 0);
         _buttons.Controls.Add(button);
+    }
+
+    /// <summary>At least 120 px wide so the footer looks even, but wider when the text needs it (e.g. "Encrypt and save").</summary>
+    private void SizeFooterButton(FluentButton button)
+    {
+        var natural = button.GetPreferredSize(Size.Empty).Width;
+        button.AutoSize = false;
+        button.Size = new Size(Math.Max(Ui.Scale(this, 120), natural), Ui.Scale(this, 32));
     }
 
     /// <summary>Returns an error message to keep the dialog open, or null to accept.</summary>

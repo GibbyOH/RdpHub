@@ -22,6 +22,15 @@ public sealed partial class MainForm
     {
         var targets = SelectedConnections().Select(Current).OfType<Connection>().ToArray();
         if (targets.Length == 0) return;
+        var (done, problems) = await WakeTargetsAsync(targets);
+        var summary = done.Count > 0 ? string.Join("\n", done) : "Nothing was woken.";
+        MessageBox.Show(this, problems.Count == 0 ? summary : summary + "\n\n" + string.Join("\n", problems), "Wake up",
+            MessageBoxButtons.OK, problems.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+    }
+
+    /// <summary>Wakes each PC (VMs through their Hyper-V host, physical PCs by Wake-on-LAN). Shared by the menu and agents.</summary>
+    private async Task<(List<string> Done, List<string> Problems)> WakeTargetsAsync(IReadOnlyList<Connection> targets)
+    {
         var done = new List<string>();
         var problems = new List<string>();
         IReadOnlyList<HyperVMachine>? vms = null;
@@ -64,10 +73,8 @@ public sealed partial class MainForm
             await WakePhysicalAsync(target, done, problems);
         }
 
-        var summary = done.Count > 0 ? string.Join("\n", done) : "Nothing was woken.";
-        SetStatus(done.Count > 0 ? $"Wake: {done.Count} of {targets.Length} PC(s) on their way." : "Wake: nothing was woken.");
-        MessageBox.Show(this, problems.Count == 0 ? summary : summary + "\n\n" + string.Join("\n", problems), "Wake up",
-            MessageBoxButtons.OK, problems.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        SetStatus(done.Count > 0 ? $"Wake: {done.Count} of {targets.Count} PC(s) on their way." : "Wake: nothing was woken.");
+        return (done, problems);
     }
 
     private async Task StartVmAsync(Connection target, HyperVMachine vm, List<string> done, List<string> problems)

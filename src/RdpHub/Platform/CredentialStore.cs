@@ -34,6 +34,13 @@ public static class CredentialStore
 
     public static bool DeleteDefault() => DeleteTarget(DefaultTarget);
 
+    // The access token AI agents present to RDP Hub's agent (MCP) server.
+    private const string AgentTokenTarget = "RdpHub/agent-token";
+
+    public static string? ReadAgentToken() => ReadTarget(AgentTokenTarget)?.Password;
+
+    public static void WriteAgentToken(string token) => WriteTarget(AgentTokenTarget, new StoredCredential("agent", token));
+
     private static StoredCredential? ReadTarget(string target)
     {
         if (!CredRead(target, CredTypeGeneric, 0, out var handle))

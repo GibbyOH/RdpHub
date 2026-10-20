@@ -115,6 +115,8 @@ public sealed class ConnectionEditorDialog : DialogBase
             HyperVHost = _hyperVHost.SelectedIndex > 0 ? _hostChoices[_hyperVHost.SelectedIndex - 1] : null,
             SignIn = SmartCardChosen ? SignInMethod.SmartCard : SignInMethod.Password,
             RedirectSmartCards = _redirectCards.Checked,
+            // Saving it here means the user has checked it: agents no longer get the extra safeguards for it.
+            Source = _original.Source == ConnectionSource.AddedByAgent ? ConnectionSource.Manual : _original.Source,
         };
         return null;
     }

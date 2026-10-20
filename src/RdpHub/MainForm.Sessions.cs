@@ -269,6 +269,7 @@ public sealed partial class MainForm
             return;
         }
         HideSidebar(); // It may be showing this session's thumbnail, which Dispose frees.
+        ForgetAgentGrants(view.AgentSessionId);
         _sessions.RemoveAt(index);
         _tabStrip.RemoveTab(view);
         if (ReferenceEquals(_activeKey, view))

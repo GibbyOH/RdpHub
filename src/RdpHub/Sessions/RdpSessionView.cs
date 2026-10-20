@@ -271,6 +271,7 @@ public sealed partial class RdpSessionView : UserControl
     {
         _canResizeLive = true;
         _resizeFailures = 0;
+        ResetAgentState();
         SetState(SessionState.Connected, "");
         LoggedIn?.Invoke(this, EventArgs.Empty);
         ApplyPaneSize();

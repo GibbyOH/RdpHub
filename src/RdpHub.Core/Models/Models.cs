@@ -9,6 +9,12 @@ public enum ConnectionSource
     WindowsApp,
     LegacyRemoteDesktop,
     Discovered,
+
+    /// <summary>
+    /// Added by an AI agent. Until the user edits it, RDP Hub never uses the default admin account or the Windows
+    /// sign-in on it, and every agent request that touches it asks first.
+    /// </summary>
+    AddedByAgent,
 }
 
 /// <summary>How a saved PC is signed in to.</summary>

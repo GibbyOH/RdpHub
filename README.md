@@ -32,6 +32,21 @@ A personal remote desktop manager that adds the things Windows App doesn't have:
   - **Make my smart cards and security keys usable inside the session** passes the card through to the remote PC.
   - **Sign out** on a smart card session first shows the account it found, then asks before signing it out.
   - Remote actions on these PCs still use their saved or default admin account. Using the card for remote actions is planned.
+- **AI agent access (MCP)** (File → Agent access (MCP)). Off by default.
+  - **Connecting:** agents such as Claude Code connect to RDP Hub's MCP server at `http://localhost:47830/mcp`, using an access token kept in Windows Credential Manager. **Copy setup command** gives the ready-made `claude mcp add` line.
+  - **Who:** this PC only, or listed addresses and networks too.
+  - **What:** each kind of action is set to **Off**, **Ask me** or **Allow**. The kinds are: viewing PCs, signed-in users, opening sessions, saved scripts, any PowerShell, restart/shut down, sign out/message, wake, editing the library, seeing open sessions' screens, and using the keyboard and mouse in open sessions.
+  - **Ask me:** shows the request with the real address and the full script, to approve or deny. It's denied automatically after two minutes.
+  - **Agent-added PCs:** always ask, and only use a password saved for that PC.
+  - **Log:** every request is written to `agent-log.txt`.
+  - **Tools:** list_pcs, list_groups, list_signed_in_users, list_scripts, list_open_sessions, open_session, run_powershell, run_saved_script, restart_pcs, shut_down_pcs, cancel_restart_or_shutdown, sign_out_user, send_message, wake_pcs, add_pc, move_pc, rename_pc, create_group.
+  - **Working inside a session** (screenshot_session, click, move_mouse, drag, scroll, type_text, press_keys):
+    - Works on a signed-in session tab, which is brought to the front. The agent takes a screenshot, then clicks and types at points in that picture. Large desktops are scaled down to about 1.1 megapixels.
+    - Keys go in through the RDP control's own SendKeys and mouse input as messages to the session, so your own keyboard and pointer aren't used. Typing uses this PC's keyboard layout.
+    - Both default to **Ask me**. The prompt says up front that approving covers that signed-in session for 10 minutes; controlling it includes seeing it. The approval ends when the session closes or reconnects, and denying any request from that agent ends all of its approvals.
+    - One action runs at a time, and none while an approval prompt is open. Clicks use the agent's latest screenshot, so if the desktop has changed size since then, RDP Hub asks the agent for a new screenshot instead of clicking in the wrong place.
+    - Sessions to the PC RDP Hub runs on are refused. Screenshots come only from RDP Hub's own window, never by copying the screen, so windows on top of it (an approval prompt, a password manager) are never sent.
+    - With the keyboard and mouse an agent can do anything you could do in that session, including running commands, so it gets around the per-script approval for PowerShell. Only allow it for sessions you'd hand over.
 - **Backup and restore** (File menu):
   - **Back up PCs and groups…** saves an encrypted `.rdpbackup` file with your groups and PCs, including addresses, ports, MAC addresses, Hyper-V hosts and sign-in method. It never includes user names, and passwords are never in RDP Hub's files.
   - The file is protected with a password you choose: AES-256-GCM, with the key derived using PBKDF2-SHA256 (600,000 rounds, random salt). A forgotten password can't be recovered.

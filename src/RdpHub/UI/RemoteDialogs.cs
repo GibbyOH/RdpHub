@@ -318,9 +318,12 @@ public sealed class RunCommandWindow : ToolWindow
             _loadedSnippet = _script.Text.Trim();
         };
         var saveButton = FluentButton.Create("Save as snippet…", Glyph.Save, (_, _) => SaveSnippet(), ButtonKind.Subtle);
+        var clearScript = FluentButton.Create("Clear script", Glyph.Delete, (_, _) => ClearScript(), ButtonKind.Subtle,
+            "Empty the script box (the output below is kept)");
         var pickerRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false, BackColor = Ui.P.Layer, Padding = new Padding(0, 0, 0, Ui.Scale(this, 8)) };
         pickerRow.Controls.Add(_snippetPicker);
         pickerRow.Controls.Add(saveButton);
+        pickerRow.Controls.Add(clearScript);
 
         _script = new FluentTextBox { Dock = DockStyle.Top, PlaceholderText = "PowerShell to run on each PC, e.g. Get-Service Spooler" };
         _script.MakeMultiline(150);
@@ -345,7 +348,7 @@ public sealed class RunCommandWindow : ToolWindow
         _stop = FluentButton.Create("Stop", Glyph.Cancel, (_, _) => _running?.Cancel());
         _stop.Enabled = false;
         var copy = FluentButton.Create("Copy output", Glyph.Copy, (_, _) => { if (_output.TextLength > 0) Clipboard.SetText(_output.Text); });
-        var clear = FluentButton.Create("Clear", null, (_, _) => _output.Clear(), ButtonKind.Subtle);
+        var clear = FluentButton.Create("Clear output", null, (_, _) => _output.Clear(), ButtonKind.Subtle);
         _runAsButton = FluentButton.Create("Run as…", Glyph.People, (_, _) => AskRunAs(0), ButtonKind.Subtle,
             "Account to use on PCs that have no password of their own saved (instead of the default admin account)");
         var runAs = _runAsButton;
@@ -373,6 +376,15 @@ public sealed class RunCommandWindow : ToolWindow
         _runAs = credential;
         _runAsButton.Text = $"Run as {credential.UserName}";
         return true;
+    }
+
+    /// <summary>Empties the script box and resets the snippet picker, ready for a new command.</summary>
+    private void ClearScript()
+    {
+        _script.Text = "";
+        _loadedSnippet = null;
+        _snippetPicker.SelectedIndex = 0;
+        _script.Inner.Focus();
     }
 
     private void RefreshSnippets(int selected)

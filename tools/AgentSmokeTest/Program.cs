@@ -1,0 +1,262 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using ModelContextProtocol;
+using RdpHub.Agent;
+using RdpHub.Core.Agent;
+using RdpHub.Core.Models;
+using RdpHub.Core.Networking;
+using RdpHub.Core.Remote;
+
+// Starts the real AgentServer with a fake host and drives it over HTTP like an MCP client does.
+const int port = 47899;
+const string token = "smoke-test-token-1234567890";
+var host = new FakeHost();
+var server = new AgentServer();
+await server.StartAsync(new AgentServerOptions(port, AllowNetwork: false, Array.Empty<string>(), token), host);
+
+var failures = 0;
+void Check(string name, bool ok, string detail = "")
+{
+    Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {name}{(ok || detail.Length == 0 ? "" : "  -> " + detail)}");
+    if (!ok) failures++;
+}
+
+using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+var id = 0;
+async Task<(HttpStatusCode Status, JsonNode? Body)> Rpc(string method, object? parameters, string? bearer = token, string? origin = null)
+{
+    using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp");
+    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+    if (bearer is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+    if (origin is not null) request.Headers.Add("Origin", origin);
+    request.Headers.Add("MCP-Protocol-Version", "2025-06-18");
+    var payload = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = ++id, ["method"] = method };
+    if (parameters is not null) payload["params"] = JsonSerializer.SerializeToNode(parameters);
+    request.Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
+    using var response = await http.SendAsync(request);
+    var text = await response.Content.ReadAsStringAsync();
+    // Streamable HTTP may answer as JSON or as a server-sent event ("data: {...}").
+    var json = text.TrimStart().StartsWith('{') ? text
+        : string.Join("", text.Split('\n').Where(l => l.StartsWith("data:")).Select(l => l[5..].Trim()));
+    return (response.StatusCode, json.Length == 0 ? null : JsonNode.Parse(json));
+}
+async Task<(bool IsError, string Text)> Call(string tool, object args)
+{
+    var (_, body) = await Rpc("tools/call", new { name = tool, arguments = args });
+    var result = body?["result"];
+    var text = string.Join("\n", result?["content"]?.AsArray().Select(c => c?["text"]?.GetValue<string>()) ?? Array.Empty<string?>());
+    return (result?["isError"]?.GetValue<bool>() == true || body?["error"] is not null, text.Length > 0 ? text : body?.ToJsonString() ?? "");
+}
+
+var init = new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "smoke", version = "1" } };
+Check("no token is refused (401)", (await Rpc("initialize", init, bearer: null)).Status == HttpStatusCode.Unauthorized);
+Check("wrong token is refused (401)", (await Rpc("initialize", init, bearer: "nope")).Status == HttpStatusCode.Unauthorized);
+
+Check("web page (Origin header) is refused (403)", (await Rpc("initialize", init, origin: "http://evil.example")).Status == HttpStatusCode.Forbidden);
+
+var (status, initBody) = await Rpc("initialize", init);
+Check("initialize succeeds", status == HttpStatusCode.OK && initBody?["result"]?["serverInfo"]?["name"]?.GetValue<string>() == "rdphub",
+    initBody?.ToJsonString() ?? status.ToString());
+
+var (_, tools) = await Rpc("tools/list", new { });
+var names = tools?["result"]?["tools"]?.AsArray().Select(t => t?["name"]?.GetValue<string>()).ToArray() ?? Array.Empty<string?>();
+Check($"tools/list returns the tools ({names.Length})", names.Contains("list_pcs") && names.Contains("run_powershell") && names.Contains("restart_pcs"),
+    string.Join(", ", names));
+
+var pcs = await Call("list_pcs", new { });
+Check("list_pcs returns the demo PCs", !pcs.IsError && pcs.Text.Contains("web01.corp.contoso.com") && pcs.Text.Contains("\"online\": true"), pcs.Text);
+
+var group = await Call("list_pcs", new { group = "Database" });
+Check("list_pcs filters by group", !group.IsError && group.Text.Contains("sql01") && !group.Text.Contains("web01"), group.Text);
+
+var unknown = await Call("run_powershell", new { pcs = new[] { "nope01" }, script = "hostname" });
+Check("unknown PC gives a helpful error", unknown.IsError && unknown.Text.Contains("list_pcs"), unknown.Text);
+
+host.Permissions = new AgentPermissions { RunPowerShell = AgentPermission.Off };
+var off = await Call("run_powershell", new { pcs = new[] { "web01.corp.contoso.com" }, script = "hostname" });
+Check("permission Off is refused with the reason", off.IsError && off.Text.Contains("don't allow agents") && host.Ran.Count == 0, off.Text);
+
+host.Permissions = new AgentPermissions { RunPowerShell = AgentPermission.Ask };
+host.Approve = false;
+var denied = await Call("run_powershell", new { pcs = new[] { "web01.corp.contoso.com" }, script = "hostname" });
+Check("Ask + deny is refused and nothing runs", denied.IsError && denied.Text.Contains("denied") && host.Ran.Count == 0, denied.Text);
+Check("the approval prompt showed the script", host.LastDetails == "hostname", host.LastDetails ?? "(none)");
+Check("the approval summary names the address, not just the name", host.LastSummary?.Contains("web01.corp.contoso.com") == true, host.LastSummary ?? "(none)");
+
+host.Approve = true;
+var approved = await Call("run_powershell", new { pcs = new[] { "web01.corp.contoso.com", "SQL01" }, script = "hostname" });
+Check("Ask + approve runs on every PC", !approved.IsError && host.Ran.Count == 2 && approved.Text.Contains("WEB01-OUTPUT"), approved.Text);
+
+host.Permissions = new AgentPermissions { RestartAndShutDown = AgentPermission.Allow };
+var restart = await Call("restart_pcs", new { pcs = new[] { "SQL01" }, delaySeconds = 60, message = "Patching" });
+Check("Allow runs without asking", !restart.IsError && host.Power.Single() == "sql01.corp.contoso.com:Restart:60" && restart.Text.Contains("accepted"), restart.Text);
+
+var badDelay = await Call("restart_pcs", new { pcs = new[] { "SQL01" }, delaySeconds = 999999 });
+Check("out-of-range delay is refused", badDelay.IsError && host.Power.Count == 1, badDelay.Text);
+
+var add = await Call("add_pc", new { address = "bad host; calc" });
+Check("add_pc refuses unsafe addresses", add.IsError, add.Text);
+
+host.Permissions = new AgentPermissions { EditLibrary = AgentPermission.Allow };
+var added = await Call("add_pc", new { address = "new01.corp.contoso.com" });
+var listed = await Call("list_pcs", new { search = "new01" });
+Check("add_pc marks the PC as added by an agent", !added.IsError && listed.Text.Contains("\"addedByAgent\": true")
+    && host.Library.Connections.Single(c => c.Host == "new01.corp.contoso.com").Source == ConnectionSource.AddedByAgent, listed.Text);
+
+host.Permissions = new AgentPermissions { ViewSessionScreens = AgentPermission.Ask, ControlSessions = AgentPermission.Ask };
+host.Approve = true;
+var (imageWidth, imageHeight) = AgentScreen.ImageSize(2560, 1440);
+var (_, shotBody) = await Rpc("tools/call", new { name = "screenshot_session", arguments = new { pc = "WEB01" } });
+var shotContent = shotBody?["result"]?["content"]?.AsArray();
+var image = shotContent?.FirstOrDefault(c => c?["type"]?.GetValue<string>() == "image");
+Check("screenshot_session returns a PNG scaled for the agent",
+    image?["mimeType"]?.GetValue<string>() == "image/png" && imageWidth < 2560
+    && shotContent![0]?["text"]?.GetValue<string>().Contains($"\"width\": {imageWidth}") == true,
+    shotContent?[0]?.ToJsonString() ?? "(none)");
+
+var click = await Call("click", new { pc = "WEB01", x = imageWidth / 2, y = imageHeight / 2 });
+var (centerX, centerY) = AgentScreen.ToDesktop(imageWidth / 2, imageHeight / 2, 2560, 1440);
+Check("click maps screenshot pixels to the desktop", !click.IsError && host.Session.Actions.LastOrDefault() == $"click Left x1 at {centerX},{centerY}"
+    && Math.Abs(centerX - 1280) <= 2 && Math.Abs(centerY - 720) <= 2,
+    string.Join(" | ", host.Session.Actions) + " " + click.Text);
+Check("the control approval says what it allows", host.LastDetails?.Contains("keyboard and mouse") == true, host.LastDetails ?? "(none)");
+
+var offImage = await Call("click", new { pc = "WEB01", x = 2000, y = 10 });
+Check("a point outside the screenshot is refused", offImage.IsError && offImage.Text.Contains("outside"), offImage.Text);
+
+var keys = await Call("press_keys", new { pc = "WEB01", keys = "ctrl+s" });
+Check("press_keys sends the chord", !keys.IsError && host.Session.Actions.LastOrDefault() == "keys 17,83", keys.Text);
+var badKeys = await Call("press_keys", new { pc = "WEB01", keys = "a+b" });
+Check("press_keys refuses two plain keys", badKeys.IsError, badKeys.Text);
+
+Check("the control prompt states the scope up front", host.LastSummary?.Contains("keyboard, mouse and screen") == true
+    && host.LastSummary.Contains("10 minutes") && host.LastSummary.Contains("web01.corp.contoso.com"), host.LastSummary ?? "(none)");
+var controlChars = await Call("type_text", new { pc = "WEB01", text = "ab" });
+Check("type_text refuses control characters", controlChars.IsError && controlChars.Text.Contains("control characters"), controlChars.Text);
+var badButton = await Call("click", new { pc = "WEB01", x = 1, y = 1, button = "thumb" });
+Check("click refuses an unknown button", badButton.IsError && badButton.Text.Contains("mouse button"), badButton.Text);
+
+var typed = await Call("type_text", new { pc = "WEB01", text = "Get-Date" });
+Check("type_text types the text", !typed.IsError && host.Session.Actions.LastOrDefault() == "type Get-Date", typed.Text);
+
+var noSession = await Call("screenshot_session", new { pc = "SQL01" });
+Check("a PC without an open session gives a helpful error", noSession.IsError && noSession.Text.Contains("open_session"), noSession.Text);
+
+host.Permissions = new AgentPermissions { ControlSessions = AgentPermission.Off };
+var controlOff = await Call("click", new { pc = "WEB01", x = 1, y = 1 });
+Check("control Off is refused", controlOff.IsError && controlOff.Text.Contains("don't allow agents"), controlOff.Text);
+
+Check("requests were logged", host.LogLines.Count >= 6, host.LogLines.Count.ToString());
+
+await server.StopAsync();
+Console.WriteLine(failures == 0 ? "ALL PASSED" : $"{failures} FAILED");
+return failures == 0 ? 0 : 1;
+
+internal sealed class FakeHost : IAgentHost
+{
+    private readonly Group _web = Group.Create("Web Servers");
+    private readonly Group _db = Group.Create("Database");
+
+    public FakeHost()
+    {
+        Library = HubData.Empty.WithGroup(_web).WithGroup(_db)
+            .WithConnection(new Connection { DisplayName = "WEB01", Host = "web01.corp.contoso.com", GroupId = _web.Id })
+            .WithConnection(new Connection { DisplayName = "SQL01", Host = "sql01.corp.contoso.com", GroupId = _db.Id });
+        Status = Library.Connections.ToDictionary(c => c.Id, _ => new Reachability(true, 3, DateTimeOffset.UtcNow));
+    }
+
+    public HubData Library { get; private set; }
+    public IReadOnlyDictionary<Guid, Reachability> Status { get; }
+    public IReadOnlyList<CommandSnippet> Scripts { get; } = Array.Empty<CommandSnippet>();
+    public IReadOnlyList<Connection> OpenSessions { get; } = Array.Empty<Connection>();
+
+    public AgentPermissions Permissions { get; set; } = new();
+    public bool Approve { get; set; }
+    public string? LastDetails { get; private set; }
+    public string? LastSummary { get; private set; }
+    public List<string> Ran { get; } = new();
+    public List<string> Power { get; } = new();
+    public List<string> LogLines { get; } = new();
+
+    public Task AuthorizeAsync(AgentCapability capability, string client, string summary, string? details, IReadOnlyList<Connection> targets, CancellationToken cancellationToken)
+    {
+        Log(client, capability.ToString(), summary);
+        switch (Permissions.For(capability))
+        {
+            case AgentPermission.Off:
+                throw new McpException($"RDP Hub's settings don't allow agents to {AgentPermissions.Describe(capability).ToLowerInvariant()}.");
+            case AgentPermission.Ask:
+                LastDetails = details;
+                LastSummary = summary;
+                if (!Approve) throw new McpException("The user denied this request in RDP Hub.");
+                break;
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<CommandResult> RunPowerShellAsync(Connection pc, string script, CancellationToken cancellationToken)
+    {
+        lock (Ran) Ran.Add(pc.Host);
+        return Task.FromResult(new CommandResult(CommandOutcome.Succeeded, pc.Title + "-OUTPUT", TimeSpan.FromSeconds(1)));
+    }
+
+    public Task<IReadOnlyList<RemoteSession>> ListSessionsAsync(Connection pc) =>
+        Task.FromResult<IReadOnlyList<RemoteSession>>(new[] { new RemoteSession(2, "admin.user", "CONTOSO", "RDP-Tcp#0", SessionConnectState.Active, "MYPC") });
+
+    public Task PowerAsync(Connection pc, PowerAction action) { Power.Add($"{pc.Host}:{action.Kind}:{action.DelaySeconds}"); return Task.CompletedTask; }
+    public Task<bool> AbortPowerAsync(Connection pc) => Task.FromResult(true);
+    public Task SignOutAsync(Connection pc, RemoteSession session) => Task.CompletedTask;
+    public Task SendMessageAsync(Connection pc, RemoteSession session, string message) => Task.CompletedTask;
+    public Task<string> WakeAsync(IReadOnlyList<Connection> pcs) => Task.FromResult("woken");
+    public Task<string> OpenSessionAsync(Connection pc) => Task.FromResult("opened");
+    public FakeSession Session { get; } = new();
+    public async Task<T> DriveSessionAsync<T>(Connection pc, Func<ISessionDriver, Task<T>> action, CancellationToken cancellationToken)
+    {
+        if (pc.Host != "web01.corp.contoso.com") throw new McpException($"There's no signed-in session to {pc.Title} open in RDP Hub. Use open_session.");
+        try
+        {
+            return await action(Session);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new McpException(ex.Message, ex);
+        }
+    }
+    public Task<HubData> UpdateLibraryAsync(Func<HubData, HubData> change) { Library = change(Library); return Task.FromResult(Library); }
+    public void Log(string client, string tool, string detail) { lock (LogLines) LogLines.Add($"{client} {tool} {detail}"); }
+}
+
+/// <summary>A 2560×1440 session that records what it's asked to do.</summary>
+internal sealed class FakeSession : ISessionDriver
+{
+    public List<string> Actions { get; } = new();
+    public Size DesktopSize { get; } = new(2560, 1440);
+    public Size? ScreenshotDesktopSize { get; private set; }
+
+    public SessionScreenshot Screenshot()
+    {
+        var (w, h) = AgentScreen.ImageSize(DesktopSize.Width, DesktopSize.Height);
+        using var bitmap = new Bitmap(w, h);
+        using var stream = new MemoryStream();
+        bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+        ScreenshotDesktopSize = DesktopSize;
+        return new SessionScreenshot(stream.ToArray(), new Size(w, h), DesktopSize);
+    }
+
+    public Task MoveMouseAsync(Point to, CancellationToken ct) => Record($"move {to.X},{to.Y}");
+    public Task ClickAsync(Point at, RdpHub.Platform.MouseButton button, int clicks, CancellationToken ct) => Record($"click {button} x{clicks} at {at.X},{at.Y}");
+    public Task DragAsync(Point from, Point to, CancellationToken ct) => Record($"drag {from.X},{from.Y} {to.X},{to.Y}");
+    public Task ScrollAsync(Point at, int notches, CancellationToken ct) => Record($"scroll {notches} at {at.X},{at.Y}");
+    public Task TypeAsync(string text, CancellationToken ct) => Record($"type {text}");
+    public Task PressAsync(RdpHub.Core.Input.KeyChord chord, CancellationToken ct) => Record($"keys {string.Join(",", chord.VirtualKeys)}");
+
+    private Task Record(string action)
+    {
+        lock (Actions) Actions.Add(action);
+        return Task.CompletedTask;
+    }
+}

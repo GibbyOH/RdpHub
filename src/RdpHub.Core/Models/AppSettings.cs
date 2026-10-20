@@ -81,6 +81,21 @@ public sealed record AppSettings
     /// <summary>Group whose PCs are the Hyper-V hosts. Null = pick a "VM Host(s)" group automatically.</summary>
     public Guid? HyperVHostGroupId { get; init; }
 
+    /// <summary>Let AI agents use RDP Hub through its MCP server. Off until the user turns it on.</summary>
+    public bool AgentServerEnabled { get; init; }
+
+    /// <summary>TCP port of the agent server (http://localhost:port/mcp).</summary>
+    public int AgentServerPort { get; init; } = Agent.AgentAccess.DefaultPort;
+
+    /// <summary>Also accept agents on other machines, from <see cref="AgentAllowedNetworks"/> only. Off = this PC only.</summary>
+    public bool AgentAllowNetwork { get; init; }
+
+    /// <summary>Addresses or networks (e.g. 192.168.1.0/24) allowed to reach the agent server when network access is on.</summary>
+    public IReadOnlyList<string> AgentAllowedNetworks { get; init; } = Array.Empty<string>();
+
+    /// <summary>What agents may do, per kind of action: off, ask first, or allow.</summary>
+    public Agent.AgentPermissions AgentPermissions { get; init; } = new();
+
     /// <summary>Stored in <see cref="HyperVHostGroupId"/> to mean "no hosts group; search instead".</summary>
     public static readonly Guid NoHostGroup = new("00000000-0000-0000-0000-00000000000f");
 }

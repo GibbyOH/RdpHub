@@ -10,7 +10,7 @@
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <AssemblyTitle>RDP Hub</AssemblyTitle>
     <Product>RDP Hub</Product>
-    <Version>1.0.1</Version>
+    <Version>1.1.0</Version>
     <Authors>Joshua L. Gibson</Authors>
     <Company>Joshua L. Gibson</Company>
     <Copyright>Copyright (c) 2026 Joshua L. Gibson</Copyright>
@@ -27,6 +27,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\RdpHub.Core\RdpHub.Core.csproj" />
+  </ItemGroup>
+
+  <!-- The agent (MCP) server: Kestrel plus the official MCP C# SDK. Only listens when turned on in Settings. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.2.0" />
   </ItemGroup>
 
   <ItemGroup>
