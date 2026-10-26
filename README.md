@@ -83,6 +83,8 @@ powershell -File tools/build-installer.ps1
 
 This runs the tests, publishes self-contained x64 and ARM64 builds to `publish\`, and compiles `installer\RdpHub.iss`.
 
+The build signs the app's files, both installers and their uninstallers with Azure Artifact Signing (settings in `tools\signing.json`). Before building, sign in with `az login` as an account that has the Artifact Signing Certificate Profile Signer role. You also need the Windows SDK's `signtool.exe` and the Artifact Signing Client Tools (`winget install -e --id Microsoft.Azure.ArtifactSigningClientTools`). Add `-NoSign` for an unsigned local build.
+
 ## Run it without installing
 
 ```bash

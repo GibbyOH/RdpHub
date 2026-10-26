@@ -22,7 +22,7 @@ AppId={{6F3B2C1E-8A4D-4E7B-9C21-5D0F7A9B3E12}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=Joshua L. Gibson
+AppPublisher=Quantex Secure LLC
 AppCopyright=Copyright (c) 2026 Joshua L. Gibson
 VersionInfoVersion={#AppVersion}
 DefaultDirName={autopf}\{#AppName}
@@ -51,6 +51,11 @@ OutputDir=Output
 OutputBaseFilename=rdphub_arm64_setup_{#AppVersion}
 #else
 OutputBaseFilename=RdpHub-Setup-{#AppVersion}
+#endif
+#ifdef Sign
+; build-installer.ps1 defines the "artifact" sign tool (Azure Artifact Signing); it signs setup and the uninstaller.
+SignTool=artifact
+SignedUninstaller=yes
 #endif
 Compression=lzma2/ultra64
 SolidCompression=yes

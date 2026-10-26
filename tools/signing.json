@@ -1,0 +1,6 @@
+{
+  "Endpoint": "https://eus.codesigning.azure.net/",
+  "CodeSigningAccountName": "quantex-signing",
+  "CertificateProfileName": "QuantexSecure-PublicTrust",
+  "ExcludeCredentials": ["ManagedIdentityCredential", "WorkloadIdentityCredential"]
+}
