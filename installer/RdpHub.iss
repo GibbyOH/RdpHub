@@ -53,8 +53,9 @@ OutputBaseFilename=rdphub_arm64_setup_{#AppVersion}
 OutputBaseFilename=RdpHub-Setup-{#AppVersion}
 #endif
 #ifdef Sign
-; build-installer.ps1 defines the "artifact" sign tool (Azure Artifact Signing); it signs setup and the uninstaller.
-SignTool=artifact
+; build-installer.ps1 defines the "rdphub" sign tool (GIBSON-CA for test builds, Artifact Signing for releases);
+; it signs setup and the uninstaller.
+SignTool=rdphub
 SignedUninstaller=yes
 #endif
 Compression=lzma2/ultra64

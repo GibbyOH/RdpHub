@@ -3,21 +3,32 @@
   Builds the RDP Hub installer: runs the tests, publishes self-contained x64 and ARM64 builds,
   then compiles installer\RdpHub.iss with Inno Setup into installer\Output\RdpHub-Setup-<version>.exe (x64 + ARM64)
   and installer\Output\rdphub_arm64_setup_<version>.exe (ARM64 only).
-  The app's own files, both installers and their uninstallers are signed with Azure Artifact Signing
-  (account and certificate profile in tools\signing.json). Sign in first with "az login"; the account needs
-  the "Artifact Signing Certificate Profile Signer" role. Needs the Windows SDK's signtool.exe and the
-  Artifact Signing Client Tools (winget install -e --id Microsoft.Azure.ArtifactSigningClientTools).
+  The app's own files, both installers and their uninstallers are signed. Needs the Windows SDK's signtool.exe.
+  - By default, with your GIBSON-CA code signing certificate (Cert:\CurrentUser\My). Only PCs that trust
+    GIBSON-CA see it as valid, so this is for test builds.
+  - With -Release, with Azure Artifact Signing (account and certificate profile in tools\signing.json). Sign in
+    first with "az login"; the account needs the "Artifact Signing Certificate Profile Signer" role. Also needs the
+    Artifact Signing Client Tools (winget install -e --id Microsoft.Azure.ArtifactSigningClientTools).
 .EXAMPLE
-  powershell -File tools\build-installer.ps1
+  powershell -File tools\build-installer.ps1             # test build, GIBSON-CA signed
 .EXAMPLE
-  powershell -File tools\build-installer.ps1 -NoSign    # unsigned local build
+  powershell -File tools\build-installer.ps1 -Release    # public release, Artifact Signing
+.EXAMPLE
+  powershell -File tools\build-installer.ps1 -NoSign     # unsigned
 #>
 [CmdletBinding()]
-param([switch]$SkipTests, [switch]$NoSign)
+param(
+    [switch]$SkipTests,
+    [switch]$Release,
+    [switch]$NoSign,
+    # The GIBSON-CA certificate to use; by default the newest valid one in Cert:\CurrentUser\My.
+    [string]$CertThumbprint
+)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
+if ($Release -and $NoSign) { throw 'Use -Release or -NoSign, not both.' }
 
 function Invoke-Step([string]$name, [scriptblock]$action) {
     Write-Host "==> $name" -ForegroundColor Cyan
@@ -32,18 +43,36 @@ $iscc = @(
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw 'Inno Setup 6 (ISCC.exe) was not found. Install it from https://jrsoftware.org/isdl.php.' }
 
-$timestampUrl = 'http://timestamp.acs.microsoft.com'
-$signingMetadata = Join-Path $PSScriptRoot 'signing.json'
+# $signArgs go between "signtool sign" and the files to sign.
+$signArgs = @()
 if (-not $NoSign) {
     # The Artifact Signing dlib is x64, so it needs the x64 signtool (10.0.22621 or later).
     $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
         Sort-Object { $_.Directory.Parent.Name -as [version] } | Select-Object -Last 1 -ExpandProperty FullName
     if (-not $signtool) { throw 'signtool.exe was not found. Install the Windows SDK signing tools, or pass -NoSign.' }
-    $dlib = @(
-        "$env:LOCALAPPDATA\Microsoft\MicrosoftArtifactSigningClientTools\Azure.CodeSigning.Dlib.dll",
-        "$env:LOCALAPPDATA\Microsoft\MicrosoftTrustedSigningClientTools\Azure.CodeSigning.Dlib.dll"
-    ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (-not $dlib) { throw 'Artifact Signing Client Tools were not found. Run: winget install -e --id Microsoft.Azure.ArtifactSigningClientTools (or pass -NoSign).' }
+
+    if ($Release) {
+        $dlib = @(
+            "$env:LOCALAPPDATA\Microsoft\MicrosoftArtifactSigningClientTools\Azure.CodeSigning.Dlib.dll",
+            "$env:LOCALAPPDATA\Microsoft\MicrosoftTrustedSigningClientTools\Azure.CodeSigning.Dlib.dll"
+        ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $dlib) { throw 'Artifact Signing Client Tools were not found. Run: winget install -e --id Microsoft.Azure.ArtifactSigningClientTools.' }
+        $signArgs = '/fd', 'SHA256', '/tr', 'http://timestamp.acs.microsoft.com', '/td', 'SHA256',
+            '/dlib', $dlib, '/dmdf', (Join-Path $PSScriptRoot 'signing.json')
+        Write-Host 'Signing with Azure Artifact Signing (release).' -ForegroundColor Yellow
+    } else {
+        $cert = if ($CertThumbprint) {
+            Get-Item "Cert:\CurrentUser\My\$CertThumbprint" -ErrorAction SilentlyContinue
+        } else {
+            Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert |
+                Where-Object { $_.Issuer -like 'CN=GIBSON-CA,*' -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) } |
+                Sort-Object NotAfter | Select-Object -Last 1
+        }
+        if (-not $cert) { throw 'No GIBSON-CA code signing certificate was found in Cert:\CurrentUser\My. Pass -Release or -NoSign.' }
+        # Timestamped so the signatures stay valid after the certificate expires.
+        $signArgs = '/fd', 'SHA256', '/tr', 'http://timestamp.digicert.com', '/td', 'SHA256', '/sha1', $cert.Thumbprint
+        Write-Host "Signing with $($cert.Subject) (test build)." -ForegroundColor Yellow
+    }
 }
 
 # Signs only files that aren't already validly signed, so Microsoft's runtime files keep their own signatures.
@@ -51,9 +80,7 @@ function Invoke-Sign([string]$dir) {
     $unsigned = Get-ChildItem $dir -Recurse -Include *.exe, *.dll |
         Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid' } | ForEach-Object FullName
     if (-not $unsigned) { return }
-    Invoke-Step "Sign $($unsigned.Count) file(s) in $dir" {
-        & $signtool sign /q /fd SHA256 /tr $timestampUrl /td SHA256 /dlib $dlib /dmdf $signingMetadata @unsigned
-    }
+    Invoke-Step "Sign $($unsigned.Count) file(s) in $dir" { & $signtool sign /q @signArgs @unsigned }
 }
 
 if (-not $SkipTests) {
@@ -70,11 +97,11 @@ foreach ($arch in 'x64', 'arm64') {
     if (-not $NoSign) { Invoke-Sign $out }
 }
 
-# Inno Setup signs the setup and uninstaller itself through the "artifact" sign tool ($q = quote, $f = file).
+# Inno Setup signs the setup and uninstaller itself through the "rdphub" sign tool ($q = quote, $f = file).
 $isccSign = @()
 if (-not $NoSign) {
-    $isccSign = '/DSign', ('/Sartifact=$q{0}$q sign /q /fd SHA256 /tr {1} /td SHA256 /dlib $q{2}$q /dmdf $q{3}$q $f' -f
-        $signtool, $timestampUrl, $dlib, $signingMetadata)
+    $quoted = ($signtool, 'sign', '/q') + $signArgs | ForEach-Object { if ($_ -match ' ') { "`$q$_`$q" } else { $_ } }
+    $isccSign = '/DSign', "/Srdphub=$($quoted -join ' ') `$f"
 }
 Invoke-Step 'Compile installer (x64 + ARM64)' { & $iscc /Q @isccSign installer\RdpHub.iss }
 Invoke-Step 'Compile installer (ARM64 only)' { & $iscc /Q @isccSign /DArch=arm64 installer\RdpHub.iss }
