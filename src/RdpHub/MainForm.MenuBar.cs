@@ -34,6 +34,7 @@ public sealed partial class MainForm
         FluentMenu.Item("Restore from backup…", Glyph.Import, (_, _) => _ = RestoreLibraryAsync()),
         new ToolStripSeparator(),
         FluentMenu.Item("Script library…", Glyph.CommandPrompt, (_, _) => ShowScriptLibrary()),
+        FluentMenu.Item("Credentials…", Glyph.Key, (_, _) => ShowCredentials()),
         FluentMenu.Item("Agent access (MCP)…", Glyph.Remote, (_, _) => OpenAgentSettings()),
         FluentMenu.Item("Settings…", Glyph.Settings, (_, _) => OpenSettings()),
         new ToolStripSeparator(),
@@ -53,6 +54,7 @@ public sealed partial class MainForm
         var disconnectAll = FluentMenu.Item("Disconnect all", Glyph.Disconnect, (_, _) => DisconnectAllSessions());
         var signOutAll = FluentMenu.Item("Sign out of all…", Glyph.SignOut, (_, _) => _ = SignOutOfAllSessionsAsync());
         var fullScreen = FluentMenu.Item("Full screen", Glyph.FullScreen, (_, _) => ToggleFullScreen(), "Ctrl+Alt+Break");
+        var stopRecording = FluentMenu.Item("Stop recording", Glyph.Cancel, (_, _) => StopRecordingsByUser());
         var previous = FluentMenu.Item("Previous session", Glyph.Back, (_, _) => CycleSession(-1));
         var next = FluentMenu.Item("Next session", Glyph.Forward, (_, _) => CycleSession(1));
         var list = FluentMenu.Item("Session list", Glyph.ListView,(_, _) => ToggleSidebar());
@@ -62,7 +64,7 @@ public sealed partial class MainForm
         {
             ctrlAltDel, reconnect, disconnect, signOut, new ToolStripSeparator(),
             disconnectAll, signOutAll, new ToolStripSeparator(),
-            fullScreen, new ToolStripSeparator(),
+            fullScreen, stopRecording, new ToolStripSeparator(),
             previous, next, list, home,
         });
         menu.DropDownOpening += (_, _) =>
@@ -76,6 +78,7 @@ public sealed partial class MainForm
             disconnectAll.Enabled = _sessions.Any(s => s.State != SessionState.Disconnected);
             signOutAll.Enabled = SignedInSessions().Length > 0;
             home.Enabled = view is not null;
+            stopRecording.Enabled = _sessions.Any(s => s.IsRecording);
             // Hotkeys can be changed in settings.json, so show the current ones.
             previous.ShortcutKeyDisplayString = _settings.Hotkeys.PreviousSession;
             next.ShortcutKeyDisplayString = _settings.Hotkeys.NextSession;

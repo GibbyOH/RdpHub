@@ -87,6 +87,7 @@ public sealed partial class MainForm : Form
         _scanCancellation?.Cancel();
         StopStatusChecks();
         StopAgentServer();
+        FinishRecordings();
         DisconnectAll();
         SaveSettings(_settings with { LastSelectedGroup = _filter.Serialize() });
         base.OnFormClosing(e);
@@ -184,6 +185,7 @@ public sealed partial class MainForm : Form
         }
         RefreshGroups();
         RefreshConnections();
+        RefreshCredentialsWindow();
     }
 
     private void SaveSettings(AppSettings settings)

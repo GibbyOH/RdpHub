@@ -90,7 +90,9 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
             responseMs = status.TryGetValue(c.Id, out var r) ? r.LatencyMs : null,
             lastConnected = c.LastConnectedAt,
             favorite = c.IsFavorite ? true : (bool?)null,
-            signIn = c.SignIn == SignInMethod.SmartCard ? "smart card" : null,
+            signIn = c.Source == ConnectionSource.AddedByAgent ? null
+                : c.SignInAtPc ? "the PC's own sign-in screen"
+                : data.FindProfile(c.CredentialProfileId) is { SmartCardOnly: true } ? "smart card" : null,
             addedByAgent = c.Source == ConnectionSource.AddedByAgent ? true : (bool?)null,
         }));
     }

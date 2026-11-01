@@ -24,8 +24,7 @@ internal static class Program
             $"Something went wrong, but RDP Hub is still running.\n\n{e.Exception.GetType().Name}: {e.Exception.Message}",
             "RDP Hub", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RdpHub");
-        var libraryStore = new JsonFileStore<HubData>(Path.Combine(folder, "library.json"), () => HubData.Empty);
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RdpHub");        var libraryStore = new JsonFileStore<HubData>(Path.Combine(folder, "library.json"), () => HubData.Empty);
         var settingsStore = new JsonFileStore<AppSettings>(Path.Combine(folder, "settings.json"), () => new AppSettings());
 
         HubData data;

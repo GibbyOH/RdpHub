@@ -92,7 +92,7 @@ public sealed partial class MainForm
         var groupId = _filter.Kind == GroupFilterKind.Group ? _filter.GroupId : null;
         using var dialog = new ConnectionEditorDialog(
             new Connection { GroupId = groupId, IsFavorite = _filter.Kind == GroupFilterKind.Favorites }, _data.Groups, isNew: true,
-            Core.Remote.HyperVHosts.ForConnection(_data, _settings, null));
+            Core.Remote.HyperVHosts.ForConnection(_data, _settings, null), _data.CredentialProfiles);
         if (dialog.ShowDialog(this) == DialogResult.OK)
         {
             SaveLibrary(_data.WithConnection(dialog.Result));
@@ -108,7 +108,7 @@ public sealed partial class MainForm
             return;
         }
         using var dialog = new ConnectionEditorDialog(connection, _data.Groups, isNew: false,
-            Core.Remote.HyperVHosts.ForConnection(_data, _settings, null));
+            Core.Remote.HyperVHosts.ForConnection(_data, _settings, null), _data.CredentialProfiles);
         if (dialog.ShowDialog(this) == DialogResult.OK)
         {
             SaveLibrary(_data.WithConnection(dialog.Result));
@@ -147,7 +147,9 @@ public sealed partial class MainForm
         int removed;
         try
         {
-            removed = SelectedConnections().Count(c => CredentialStore.Delete(c.Host));
+            // Both RDP Hub's own copy and the one Windows' Remote Desktop Connection saved: the control would still sign in
+            // with Windows' one, without asking.
+            removed = SelectedConnections().Sum(c => (CredentialStore.Delete(c.Host) ? 1 : 0) + (CredentialStore.DeleteWindowsSaved(c.Host) ? 1 : 0));
         }
         catch (System.ComponentModel.Win32Exception ex)
         {

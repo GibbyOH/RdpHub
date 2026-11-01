@@ -22,16 +22,19 @@ internal static class Demo
             data = data.WithGroup(g);
         }
 
+        var card = CredentialProfile.Create("Smart card admin", @"CONTOSO\admin.user") with { SmartCardOnly = true };
+        data = data.WithProfile(card);
+
         Connection Pc(string name, string host, Group group, int daysAgo = -1, bool favorite = false,
-            SignInMethod signIn = SignInMethod.Password, ConnectionSource source = ConnectionSource.Manual) => new()
+            CredentialProfile? profile = null, ConnectionSource source = ConnectionSource.Manual) => new()
         {
             DisplayName = name,
             Host = host,
             GroupId = group.Id,
             IsFavorite = favorite,
-            SignIn = signIn,
+            CredentialProfileId = profile?.Id,
             Source = source,
-            UserName = signIn == SignInMethod.Password ? @"CONTOSO\admin.user" : null,
+            UserName = profile is null ? @"CONTOSO\admin.user" : null,
             AddedAt = Now.AddDays(-60),
             LastConnectedAt = daysAgo < 0 ? null : Now.AddDays(-daysAgo).AddHours(-3),
         };
@@ -40,7 +43,7 @@ internal static class Demo
         {
             Pc("DC01", "dc01.corp.contoso.com", dcs, 1, favorite: true),
             Pc("DC02", "dc02.corp.contoso.com", dcs, 9),
-            Pc("CA01", "ca01.corp.contoso.com", dcs, 3, signIn: SignInMethod.SmartCard),
+            Pc("CA01", "ca01.corp.contoso.com", dcs, 3, profile: card),
             Pc("Web 01", "web01.corp.contoso.com", web, 0, favorite: true),
             Pc("Web 02", "web02.corp.contoso.com", web, 2),
             Pc("Web 03", "web03.corp.contoso.com", web),

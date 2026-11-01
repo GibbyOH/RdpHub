@@ -7,7 +7,7 @@ namespace RdpHub.Core.Storage;
 
 /// <summary>
 /// Backup files of the library: groups and the PCs in them (names, addresses, ports, MAC addresses, Hyper-V hosts,
-/// sign-in method), but never user names. Passwords are never in the library at all; they stay in Windows
+/// smart card redirection), but never user names. Passwords are never in the library at all; they stay in Windows
 /// Credential Manager. Restoring also accepts a plain library.json (from RDP Hub on another PC or the iPad).
 /// </summary>
 public static class LibraryBackup
@@ -113,8 +113,12 @@ public static class LibraryBackup
     public static (HubData Data, MergeSummary Summary) Merge(HubData existing, HubData backup) =>
         LibraryMerger.MergeImport(existing, new ImportResult(backup.Groups, backup.Connections, Array.Empty<string>()));
 
-    public static HubData StripAccounts(HubData data) =>
-        data with { Connections = data.Connections.Select(c => c with { UserName = null }).ToArray() };
+    /// <summary>Removes account details: user names, credential profiles, and which PCs use them.</summary>
+    public static HubData StripAccounts(HubData data) => data with
+    {
+        Connections = data.Connections.Select(c => c with { UserName = null, CredentialProfileId = null }).ToArray(),
+        CredentialProfiles = Array.Empty<CredentialProfile>(),
+    };
 
     /// <summary>
     /// Keeps only PCs with a safe address (<see cref="RemoteTarget.IsSafeHost"/>), a real port and a unique id;

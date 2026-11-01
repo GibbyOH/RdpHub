@@ -85,7 +85,8 @@ internal static class Program
         await Window(new ScriptLibraryWindow(() => Demo.Snippets, _ => { }, _ => { }), "script-library.png");
 
         var iis = data.Connections.First(c => c.DisplayName == "Web 01");
-        await Window(new ConnectionEditorDialog(iis, data.Groups, isNew: false, new[] { "hvhost-01.corp.contoso.com", "hvhost-02.corp.contoso.com" }),
+        await Window(new ConnectionEditorDialog(iis, data.Groups, isNew: false, new[] { "hvhost-01.corp.contoso.com", "hvhost-02.corp.contoso.com" },
+            data.CredentialProfiles),
             "edit-pc.png");
 
         await Window(new PcPickerDialog(data.Connections, data.Groups, data.Connections.Where(c => c.Host.StartsWith("web", StringComparison.Ordinal)).Select(c => c.Id)),

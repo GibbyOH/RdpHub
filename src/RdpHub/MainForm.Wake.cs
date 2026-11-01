@@ -84,7 +84,14 @@ public sealed partial class MainForm
             done.Add($"{target.Title} is already running (VM \"{vm.Name}\" on {vm.Host}).");
             return;
         }
-        var result = await RemotePowerShell.RunAsync(vm.Host, CredentialForHost(vm.Host), WakeScripts.StartVm(vm.Name, target.MacAddress),
+        var account = AccountForHost(vm.Host);
+        if (!account.Allowed)
+        {
+            problems.Add($"{target.Title}: its Hyper-V host {vm.Host} was added by an agent and has no password of its own saved, " +
+                "so RDP Hub won't sign in to it. Edit that PC, or save its password, to allow this.");
+            return;
+        }
+        var result = await RemotePowerShell.RunAsync(vm.Host, account.Account, WakeScripts.StartVm(vm.Name, target.MacAddress),
             StartVmTimeout, CancellationToken.None);
         if (result.Output.Contains(WakeScripts.StartedMarker, StringComparison.Ordinal))
         {
@@ -129,7 +136,7 @@ public sealed partial class MainForm
                 "It was broadcast from here, but routers normally block that.");
             return;
         }
-        var result = await RemotePowerShell.RunAsync(relay.Host, RemoteCredential(relay), WakeScripts.Relay(mac), HostQueryTimeout, CancellationToken.None);
+        var result = await RemotePowerShell.RunAsync(relay.Host, RemoteAccount(relay).Account, WakeScripts.Relay(mac), HostQueryTimeout, CancellationToken.None);
         if (result.Output.Contains(WakeScripts.StartedMarker, StringComparison.Ordinal))
         {
             done.Add($"Wake packet for {target.Title} sent from {relay.Title}, on the same subnet.");
@@ -140,11 +147,14 @@ public sealed partial class MainForm
         }
     }
 
-    /// <summary>An online saved PC on the target's /24 that can broadcast the wake packet locally.</summary>
+    /// <summary>
+    /// An online saved PC on the target's /24 that can broadcast the wake packet locally. A PC an agent added only
+    /// relays when it has a password of its own saved.
+    /// </summary>
     private Connection? FindRelay(Connection target, IPAddress targetAddress) =>
         _data.Connections
             .Where(c => c.Id != target.Id && IsOnline(c.Id))
-            .FirstOrDefault(c => LastKnownAddress(c.Host) is { } ip && WakeScripts.SameSubnet(ip, targetAddress));
+            .FirstOrDefault(c => LastKnownAddress(c.Host) is { } ip && WakeScripts.SameSubnet(ip, targetAddress) && RemoteAccount(c).Allowed);
 
     /// <summary>
     /// VMs on the known Hyper-V hosts. The first time (or when asked to rediscover) every online saved PC is
@@ -189,10 +199,16 @@ public sealed partial class MainForm
         using var gate = new SemaphoreSlim(HostQueryParallelism);
         var perHost = await Task.WhenAll(candidates.Select(async host =>
         {
+            // A host an agent added with no password of its own isn't asked (the search tries every online PC).
+            var account = AccountForHost(host);
+            if (!account.Allowed)
+            {
+                return (Host: host, Vms: (IReadOnlyList<HyperVMachine>)Array.Empty<HyperVMachine>());
+            }
             await gate.WaitAsync();
             try
             {
-                var result = await RemotePowerShell.RunAsync(host, CredentialForHost(host), WakeScripts.ListVms, HostQueryTimeout, CancellationToken.None);
+                var result = await RemotePowerShell.RunAsync(host, account.Account, WakeScripts.ListVms, HostQueryTimeout, CancellationToken.None);
                 return (Host: host, Vms: WakeScripts.ParseVmList(host, result.Output));
             }
             finally
@@ -204,11 +220,11 @@ public sealed partial class MainForm
         return perHost.SelectMany(h => h.Vms).ToArray();
     }
 
-    /// <summary>The saved account for a host name (its own, else the default admin account).</summary>
-    private Platform.StoredCredential? CredentialForHost(string host) =>
-        _data.Connections.FirstOrDefault(c => string.Equals(c.Host, host, StringComparison.OrdinalIgnoreCase)) is { } connection
-            ? RemoteCredential(connection)
-            : DefaultCredential();
+    /// <summary>The account for a host name: as for the saved PC with that name, else the default admin account.</summary>
+    private RemoteAccountChoice<Platform.StoredCredential> AccountForHost(string host) =>
+        RemoteAccounts.ForHost(_data.Connections, host) is { } connection
+            ? RemoteAccount(connection)
+            : new(DefaultCredential(), Allowed: true);
 
     private static bool InRange(Ipv4Range range, IPAddress address)
     {

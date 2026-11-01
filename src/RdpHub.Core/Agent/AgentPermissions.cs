@@ -27,11 +27,12 @@ public enum AgentCapability
     EditLibrary,
     ViewSessionScreens,
     ControlSessions,
+    RecordSessions,
 }
 
 /// <summary>
 /// The user's per-capability choices. Defaults: looking is allowed, opening session tabs is allowed (the user still
-/// signs in), and everything that changes a PC or the library asks first, as does seeing or using an open session.
+/// signs in), and everything that changes a PC or the library asks first, as does seeing, using or recording an open session.
 /// </summary>
 public sealed record AgentPermissions
 {
@@ -46,6 +47,7 @@ public sealed record AgentPermissions
     public AgentPermission EditLibrary { get; init; } = AgentPermission.Ask;
     public AgentPermission ViewSessionScreens { get; init; } = AgentPermission.Ask;
     public AgentPermission ControlSessions { get; init; } = AgentPermission.Ask;
+    public AgentPermission RecordSessions { get; init; } = AgentPermission.Ask;
 
     public AgentPermission For(AgentCapability capability) => capability switch
     {
@@ -60,6 +62,7 @@ public sealed record AgentPermissions
         AgentCapability.EditLibrary => EditLibrary,
         AgentCapability.ViewSessionScreens => ViewSessionScreens,
         AgentCapability.ControlSessions => ControlSessions,
+        AgentCapability.RecordSessions => RecordSessions,
         _ => AgentPermission.Off,
     };
 
@@ -76,8 +79,13 @@ public sealed record AgentPermissions
         AgentCapability.EditLibrary => this with { EditLibrary = permission },
         AgentCapability.ViewSessionScreens => this with { ViewSessionScreens = permission },
         AgentCapability.ControlSessions => this with { ControlSessions = permission },
+        AgentCapability.RecordSessions => this with { RecordSessions = permission },
         _ => this,
     };
+
+    /// <summary>Kinds that act on an open, signed-in session tab rather than on a PC.</summary>
+    public static bool IsAboutOpenSession(AgentCapability capability) =>
+        capability is AgentCapability.ViewSessionScreens or AgentCapability.ControlSessions or AgentCapability.RecordSessions;
 
     /// <summary>Plain-language label for the Settings window.</summary>
     public static string Describe(AgentCapability capability) => capability switch
@@ -93,6 +101,7 @@ public sealed record AgentPermissions
         AgentCapability.EditLibrary => "Add, move and rename PCs and groups",
         AgentCapability.ViewSessionScreens => "See what's on screen in open sessions",
         AgentCapability.ControlSessions => "Use the keyboard and mouse in open sessions",
+        AgentCapability.RecordSessions => "Record open sessions to video files",
         _ => capability.ToString(),
     };
 }

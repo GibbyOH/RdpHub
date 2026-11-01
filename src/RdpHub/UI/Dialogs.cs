@@ -17,31 +17,42 @@ public sealed class ConnectionEditorDialog : DialogBase
     private readonly IReadOnlyList<string> _hostChoices;
     private readonly FluentDropDown _group;
     private readonly FluentCheckBox _favorite;
-    private readonly FluentDropDown _signIn;
+    private readonly FluentDropDown _profile;
+    private readonly IReadOnlyList<CredentialProfile> _profiles;
     private readonly FluentCheckBox _redirectCards;
+    private readonly FluentCheckBox _signInAtPc;
     private readonly Label _signInNote;
     private readonly IReadOnlyList<Group> _groups;
 
     /// <param name="hyperVHosts">Hosts offered in the "Hyper-V host" list (the hosts group, or hosts found earlier).</param>
-    public ConnectionEditorDialog(Connection connection, IReadOnlyList<Group> groups, bool isNew, IReadOnlyList<string> hyperVHosts)
+    /// <param name="profiles">Credential profiles offered in the "Credential profile" list.</param>
+    public ConnectionEditorDialog(Connection connection, IReadOnlyList<Group> groups, bool isNew, IReadOnlyList<string> hyperVHosts,
+        IReadOnlyList<CredentialProfile> profiles)
         : base(isNew ? "Add a PC" : $"Edit {connection.Title}", isNew ? "Add" : "Save")
     {
         _original = connection;
+        _profiles = profiles.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         _groups = groups.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         _host = AddField("PC name or IP address", new FluentTextBox { Text = connection.Address, PlaceholderText = "server01.contoso.com or 192.168.0.20:3390" });
         _name = AddField("Display name", new FluentTextBox { Text = connection.DisplayName, PlaceholderText = "Optional" });
-        _signIn = AddField("Sign in with", new FluentDropDown());
-        _signIn.SetItems(new[] { "Password", "Smart card or security key (PIV, YubiKey, Windows Hello)" },
-            connection.SignIn == SignInMethod.SmartCard ? 1 : 0);
+        _profile = AddField("Credential profile", new FluentDropDown());
+        _profile.SetItems(_profiles.Select(Describe).Prepend("None: ask, or use a password saved for this PC"),
+            _profiles.ToList().FindIndex(p => p.Id == connection.CredentialProfileId) + 1);
         _user = AddField("User name", new FluentTextBox { Text = connection.UserName ?? "", PlaceholderText = @"Optional, e.g. AD\admin" });
         _redirectCards = AddField("", new FluentCheckBox
         {
             Text = "Make my smart cards and security keys usable inside the session",
             Checked = connection.RedirectSmartCards,
         });
+        _signInAtPc = AddField("", new FluentCheckBox
+        {
+            Text = "Sign in on the PC's own sign-in screen",
+            Checked = connection.SignInAtPc,
+        });
         _signInNote = new Label { AutoSize = true, ForeColor = Ui.P.TextSecondary, Font = Ui.Caption, MaximumSize = new Size(Ui.Scale(this, 440), 0) };
         AddField("", _signInNote);
-        _signIn.SelectedIndexChanged += (_, _) => UpdateSignInNote();
+        _profile.SelectedIndexChanged += (_, _) => UpdateSignInNote();
+        _signInAtPc.CheckedChanged += (_, _) => UpdateSignInNote();
         UpdateSignInNote();
         _group = AddField("Group", new FluentDropDown());
         _mac = AddField("MAC address (for Wake-on-LAN)", new FluentTextBox { Text = connection.MacAddress ?? "", PlaceholderText = "Optional; learned automatically, e.g. 00-15-5D-01-02-03" });
@@ -61,24 +72,36 @@ public sealed class ConnectionEditorDialog : DialogBase
 
     public Connection Result { get; private set; } = new();
 
-    private bool SmartCardChosen => _signIn.SelectedIndex == 1;
+    private CredentialProfile? ChosenProfile => _profile.SelectedIndex > 0 ? _profiles[_profile.SelectedIndex - 1] : null;
 
-    /// <summary>Explains what the chosen sign-in does; switching to a smart card turns card redirection on by default.</summary>
+    private static string Describe(CredentialProfile profile) => profile switch
+    {
+        { SmartCardOnly: true, UserName.Length: 0 } => $"{profile.Name} (smart card)",
+        { SmartCardOnly: true } => $"{profile.Name} ({profile.UserName}, smart card)",
+        _ => $"{profile.Name} ({profile.UserName})",
+    };
+
+    /// <summary>Explains how the PC signs in with the chosen profile (or none).</summary>
     private void UpdateSignInNote()
     {
-        _signInNote.Text = SmartCardChosen
-            ? "Windows asks you to pick the certificate and enter its PIN each time you connect. No password is saved, " +
-              "and the certificate decides which account signs in. Remote actions on this PC use its saved or default admin account."
-            : "The password is asked for once and can be saved in Windows Credential Manager.";
-        // Suggest redirection the first time smart card is picked; after that, leave the user's choice alone.
-        if (SmartCardChosen && _original.SignIn != SignInMethod.SmartCard && !_suggestedRedirect)
+        var profile = ChosenProfile;
+        _user.Enabled = profile is null;
+        if (_signInAtPc.Checked)
         {
-            _suggestedRedirect = true;
-            _redirectCards.Checked = true;
+            _signInNote.Text = "Connects without Network Level Authentication and shows the PC's Windows sign-in screen, where you sign " +
+                "in with a password, PIN or smart card as at its keyboard. The PC must allow connections without NLA. " +
+                (profile is null ? "" : $"Remote actions still use the “{profile.Name}” profile.");
+            return;
         }
+        _signInNote.Text = profile switch
+        {
+            null => "The password is asked for once and can be saved in Windows Credential Manager. While no password is saved, " +
+                "the sign-in prompt also has “Use smart card” for a smart card or security key.",
+            { SmartCardOnly: true } p => $"The “{p.Name}” profile signs in with a smart card: Windows asks you to pick the certificate " +
+                "and enter its PIN each time you connect. Remote actions on this PC use its saved or default admin account.",
+            { } p => $"Signs in as {p.UserName} with the “{p.Name}” profile's saved password. Change it in File → Credentials.",
+        };
     }
-
-    private bool _suggestedRedirect;
 
     protected override string? ValidateInput()
     {
@@ -113,8 +136,9 @@ public sealed class ConnectionEditorDialog : DialogBase
             IsFavorite = _favorite.Checked,
             MacAddress = mac.Length == 0 ? null : Core.Remote.MacAddress.Normalize(mac),
             HyperVHost = _hyperVHost.SelectedIndex > 0 ? _hostChoices[_hyperVHost.SelectedIndex - 1] : null,
-            SignIn = SmartCardChosen ? SignInMethod.SmartCard : SignInMethod.Password,
             RedirectSmartCards = _redirectCards.Checked,
+            SignInAtPc = _signInAtPc.Checked,
+            CredentialProfileId = ChosenProfile?.Id,
             // Saving it here means the user has checked it: agents no longer get the extra safeguards for it.
             Source = _original.Source == ConnectionSource.AddedByAgent ? ConnectionSource.Manual : _original.Source,
         };
@@ -125,18 +149,29 @@ public sealed class ConnectionEditorDialog : DialogBase
 /// <summary>Asks for the user name and password for one connection.</summary>
 public sealed class CredentialDialog : DialogBase
 {
+    /// <summary>The dialog result when the user clicked "Use smart card" instead of entering a password.</summary>
+    public const DialogResult SmartCardChosen = DialogResult.Retry;
+
     private readonly FluentTextBox _user;
     private readonly FluentTextBox _password;
     private readonly FluentCheckBox? _remember;
     private readonly FluentCheckBox? _useAsDefault;
 
-    public CredentialDialog(Connection connection, string? userName, string? problem, bool offerDefault = false)
+    /// <param name="rememberText">Wording for the "Remember" checkbox (for a PC that signs in with a credential profile).</param>
+    /// <param name="offerSmartCard">Adds a "Use smart card" button, which closes the dialog with <see cref="SmartCardChosen"/>.</param>
+    public CredentialDialog(Connection connection, string? userName, string? problem, bool offerDefault = false, string? rememberText = null,
+        bool offerSmartCard = false)
         : this($"Sign in to {connection.Title}", userName, problem ?? $"Enter your credentials for {connection.Address}.", "Connect",
-            offerRemember: true, offerDefault: offerDefault)
+            offerRemember: true, offerDefault: offerDefault, rememberText: rememberText)
     {
+        if (offerSmartCard)
+        {
+            AddFooterButton("Use smart card", SmartCardChosen);
+        }
     }
 
-    public CredentialDialog(string title, string? userName, string note, string okText, bool offerRemember, bool offerDefault, bool defaultChecked = false)
+    public CredentialDialog(string title, string? userName, string note, string okText, bool offerRemember, bool offerDefault,
+        bool defaultChecked = false, string? rememberText = null)
         : base(title, okText)
     {
         AddNote(note);
@@ -144,7 +179,11 @@ public sealed class CredentialDialog : DialogBase
         _password = AddField("Password", new FluentTextBox { UseSystemPasswordChar = true });
         if (offerRemember)
         {
-            _remember = AddField("", new FluentCheckBox { Text = "Remember for this PC (saved in Windows Credential Manager)", Checked = true });
+            _remember = AddField("", new FluentCheckBox
+            {
+                Text = rememberText ?? "Remember for this PC (saved in Windows Credential Manager)",
+                Checked = true,
+            });
         }
         if (offerDefault)
         {

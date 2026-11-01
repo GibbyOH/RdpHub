@@ -102,7 +102,8 @@ public sealed partial class MainForm
                 {
                     return; // Never replace without a way back.
                 }
-                SaveLibrary(backup);
+                // Backups carry no credential profiles; keep yours (their passwords are still in Credential Manager).
+                SaveLibrary(backup with { CredentialProfiles = _data.CredentialProfiles });
                 SetStatus($"Replaced the library with {backup.Groups.Count} group(s) and {backup.Connections.Count} PC(s). " +
                           $"The previous library was saved as {copy}.");
                 break;

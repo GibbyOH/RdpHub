@@ -24,6 +24,8 @@ public sealed partial class RdpSessionView : UserControl
     // Disconnect reasons from MS-RDPBCGR / mstscax: local, remote-by-user and remote-by-server are normal endings.
     private static readonly HashSet<int> NormalEndings = new() { 1, 2, 3 };
     private static readonly HashSet<int> LogonFailures = new() { 2055, 2567, 2823, 3335, 3591, 3847 };
+    // "The remote computer requires Network Level Authentication, which your computer does not support."
+    private const int NlaRequired = 2825;
     private static readonly TimeSpan ResizeDelay = TimeSpan.FromMilliseconds(350);
     private const int MaxResizeRetries = 3;
 
@@ -37,6 +39,7 @@ public sealed partial class RdpSessionView : UserControl
     private bool _disposed;
     private bool _ended;
     private bool _reconnecting;
+    private bool _signedIn;
     // Kept only while the tab is open, so Reconnect works without asking again (the RDP control holds it too).
     private StoredCredential? _credential;
     private int _keyboardHookMode;
@@ -60,7 +63,7 @@ public sealed partial class RdpSessionView : UserControl
         _overlay.ShowBusy($"Connecting to {connection.Title}…");
 
         // Control events can still arrive while the view is being torn down; ignore them then.
-        _rdp.OnConnected += (_, _) => { if (!_disposed) SetState(SessionState.Connecting, $"Signing in to {Connection.Title}…"); };
+        _rdp.OnConnected += (_, _) => { if (!_disposed) OnConnected(); };
         _rdp.OnLoginComplete += (_, _) => { if (!_disposed) OnLoginComplete(); };
         _rdp.OnDisconnected += (_, e) => OnDisconnected(e.discReason);
         _rdp.OnFatalError += (_, e) => OnDisconnected(-e.errorCode);
@@ -87,24 +90,30 @@ public sealed partial class RdpSessionView : UserControl
 
     /// <summary>
     /// The account this session signed in with, for acting on the remote session (signing it out). Null for a smart
-    /// card sign-in: its user name is a certificate reference, not an account name.
+    /// card sign-in: the card and PIN went straight to the control, so RDP Hub has no account to act with.
     /// </summary>
-    public StoredCredential? SignedInAs => UsesSmartCard ? null : _credential;
+    public StoredCredential? SignedInAs => UsesSmartCard || SignsInAtPc ? null : _credential;
 
     /// <summary>Signed in with a smart card or security key certificate (and its PIN) rather than a password.</summary>
     public bool UsesSmartCard { get; private set; }
 
+    /// <summary>Signs in on the PC's own sign-in screen, shown in the tab; RDP Hub sent no account.</summary>
+    public bool SignsInAtPc { get; private set; }
+
     /// <param name="credential">
-    /// The account to sign in with: a user name and password, or a smart card certificate and PIN from
-    /// <see cref="SmartCardPrompt"/>. Either way it's only kept in memory while the tab is open, for reconnects.
+    /// The account to sign in with: a user name and password, only kept in memory while the tab is open, for reconnects.
+    /// Or <see cref="StoredCredential.SmartCard"/>: the control asks for the card and PIN itself, each time it connects.
+    /// Or <see cref="StoredCredential.AtPc"/>: no account; the PC shows its own sign-in screen.
     /// </param>
     public void Connect(StoredCredential credential, int keyboardHookMode)
     {
         _credential = credential;
-        UsesSmartCard = SmartCardPrompt.IsCardCredential(credential.UserName);
+        UsesSmartCard = credential.IsSmartCard;
+        SignsInAtPc = credential.IsAtPc;
         _keyboardHookMode = keyboardHookMode;
         _ended = false;
         _reconnecting = false;
+        _signedIn = false;
 
         // The ActiveX control has to exist (handle created) before its settings can be set.
         if (!_rdp.Created)
@@ -123,13 +132,30 @@ public sealed partial class RdpSessionView : UserControl
 
         var advanced = _rdp.AdvancedSettings9;
         advanced.RDPPort = Connection.Port;
-        // For a smart card these are the certificate reference and the PIN; CredSSP signs in with the card.
-        _rdp.UserName = credential.UserName;
-        advanced.ClearTextPassword = credential.Password;
-        advanced.EnableCredSspSupport = true;
-        if (Connection.RedirectSmartCards)
+        if (UsesSmartCard)
         {
-            advanced.RedirectSmartCards = true; // Only ever turned on, so PCs that never chose keep the control's default.
+            // The control's own Windows Security prompt, as in mstsc. Handing it a card certificate reference and PIN
+            // instead fails with "The Local Security Authority cannot be contacted" (Windows' CredSSP can't open the
+            // card's key on that path), while the same card works through this prompt.
+            var prompts = (MSTSCLib.IMsRdpClientNonScriptable5)_rdp.GetOcx()!;
+            prompts.AllowPromptingForCredentials = true;
+            prompts.PromptForCredsOnClient = true;
+            prompts.AllowCredentialSaving = false; // Nothing is saved for a card sign-in.
+        }
+        else if (!SignsInAtPc)
+        {
+            _rdp.UserName = credential.UserName;
+            advanced.ClearTextPassword = credential.Password;
+        }
+        // CredSSP (Network Level Authentication) needs the account before the session starts. Without it the PC shows its
+        // own sign-in screen instead; a PC that requires NLA refuses that (see NlaRequired).
+        advanced.EnableCredSspSupport = !SignsInAtPc;
+        // A card sign-in needs the card redirected: the remote PC reaches it that way to sign in (without it the sign-in fails
+        // with "The Local Security Authority cannot be contacted"). Otherwise only ever turned on, so PCs that never chose
+        // keep the control's default.
+        if (Connection.RedirectSmartCards || UsesSmartCard)
+        {
+            advanced.RedirectSmartCards = true;
         }
         advanced.AuthenticationLevel = 2;          // Warn (with a prompt) if the server identity can't be verified.
         advanced.SmartSizing = false;              // Resize the real desktop instead of stretching pixels.
@@ -252,6 +278,7 @@ public sealed partial class RdpSessionView : UserControl
             _resizeTimer.Stop();
             _resizeTimer.Dispose();
             DisposeChrome();
+            EndRecording("its tab was closed"); // The file still finishes in the background.
             _disposed = true; // First, so the disconnect below raises no events into a closing window.
             Disconnect();
             try
@@ -267,8 +294,24 @@ public sealed partial class RdpSessionView : UserControl
         base.Dispose(disposing);
     }
 
+    private void OnConnected()
+    {
+        if (!SignsInAtPc)
+        {
+            SetState(SessionState.Connecting, $"Signing in to {Connection.Title}…");
+            return;
+        }
+        // The PC's own sign-in screen is the session from here on: show it and take the keyboard so typing goes to it.
+        SetState(SessionState.Connected, "");
+        if (Visible)
+        {
+            _rdp.Focus();
+        }
+    }
+
     private void OnLoginComplete()
     {
+        _signedIn = true;
         _canResizeLive = true;
         _resizeFailures = 0;
         ResetAgentState();
@@ -280,7 +323,8 @@ public sealed partial class RdpSessionView : UserControl
     private void ApplyPaneSize()
     {
         _resizeTimer.Stop();
-        if (State != SessionState.Connected || !Visible || WindowState() == FormWindowState.Minimized)
+        // On the PC's sign-in screen a resize would mean reconnecting and starting the sign-in over; sign-in catches up.
+        if (State != SessionState.Connected || !_signedIn || !Visible || WindowState() == FormWindowState.Minimized)
         {
             return;
         }
@@ -330,6 +374,7 @@ public sealed partial class RdpSessionView : UserControl
             return;
         }
         _canResizeLive = false;
+        _signedIn = false;
         if (_reconnecting)
         {
             _reconnecting = false;
@@ -339,6 +384,7 @@ public sealed partial class RdpSessionView : UserControl
             return;
         }
         _ended = true;
+        EndRecording("the session ended");
         var message = DescribeReason(reason);
         SetState(SessionState.Disconnected, message);
         var userInitiated = NormalEndings.Contains(reason);
@@ -350,6 +396,12 @@ public sealed partial class RdpSessionView : UserControl
         if (reason < 0)
         {
             return $"The remote desktop control hit a fatal error ({-reason}).";
+        }
+        if (reason == NlaRequired && SignsInAtPc)
+        {
+            return $"{Connection.Title} requires Network Level Authentication, so it can't show its own sign-in screen. On that PC, " +
+                "turn off “Allow connections only from computers running Remote Desktop with Network Level Authentication” " +
+                "(System Properties → Remote), or edit this PC in RDP Hub and clear “Sign in on the PC's own sign-in screen”.";
         }
         try
         {

@@ -14,6 +14,7 @@ public abstract class DialogBase : Form
     private readonly Label _error;
     private readonly Panel _footer;
     private readonly TableLayoutPanel _body;
+    private readonly Panel _scroller;
     private readonly FlowLayoutPanel _buttons;
 
     protected DialogBase(string title, string okText = "Save")
@@ -83,7 +84,12 @@ public abstract class DialogBase : Form
             e.Graphics.DrawLine(pen, 0, 0, _footer.Width, 0);
         };
 
-        Controls.Add(body);
+        // Scrolls the fields when the dialog is taller than the screen, so the footer buttons stay reachable.
+        _scroller = new Panel { AutoScroll = true, BackColor = p.Layer, Margin = Padding.Empty };
+        _scroller.Controls.Add(body);
+        ThemeManager.ApplyControlTheme(_scroller);
+
+        Controls.Add(_scroller);
         Controls.Add(_footer);
 
         AcceptButton = ok;
@@ -94,28 +100,66 @@ public abstract class DialogBase : Form
     {
         base.OnLoad(e);
         FitToContent();
+        CenterOnOwner();
     }
 
     /// <summary>
-    /// Sizes the window to the body plus the footer strip. Done by hand: Form auto-sizing doesn't account for
-    /// a full-width footer, which clipped the buttons.
+    /// Sizes the window to the body plus the footer strip, scrolling the body when that's taller than the screen.
+    /// Done by hand: Form auto-sizing doesn't account for a full-width footer, which clipped the buttons.
     /// </summary>
     private void FitToContent()
     {
-        _body.Location = Point.Empty;
+        var screen = Screen.FromRectangle(OwnerBounds() ?? Bounds).WorkingArea;
+        var frameHeight = Height - ClientSize.Height;
+        var footerHeight = Ui.Scale(this, 72);
+
         var size = _body.GetPreferredSize(Size.Empty);
-        _body.Size = size;
-        _footer.Bounds = new Rectangle(0, size.Height, size.Width, Ui.Scale(this, 72));
+        _body.Bounds = new Rectangle(0, 0, size.Width, size.Height);
+        var visibleHeight = Math.Min(size.Height, screen.Height - frameHeight - footerHeight);
+        var width = size.Width + (visibleHeight < size.Height ? SystemInformation.VerticalScrollBarWidth : 0);
+        _scroller.Bounds = new Rectangle(0, 0, width, visibleHeight);
+
+        _footer.Bounds = new Rectangle(0, visibleHeight, width, footerHeight);
         var buttonsSize = _buttons.GetPreferredSize(Size.Empty);
         _buttons.Size = buttonsSize;
         _buttons.Location = new Point(_footer.Width - buttonsSize.Width - Ui.Scale(this, 24), (_footer.Height - buttonsSize.Height) / 2);
-        ClientSize = new Size(size.Width, size.Height + _footer.Height);
-        // Keep the buttons reachable on small screens.
-        var screen = Screen.FromControl(this).WorkingArea;
-        if (Height > screen.Height)
-        {
-            Height = screen.Height;
-        }
+        ClientSize = new Size(width, visibleHeight + footerHeight);
+    }
+
+    /// <summary>
+    /// Centers the dialog on its owner, kept inside the screen. CenterParent alone isn't enough: the form is centered
+    /// at its default size, before <see cref="FitToContent"/> has grown it.
+    /// </summary>
+    private void CenterOnOwner()
+    {
+        var owner = OwnerBounds();
+        var screen = Screen.FromRectangle(owner ?? Bounds).WorkingArea;
+        var anchor = owner ?? screen;
+        var x = anchor.Left + (anchor.Width - Width) / 2;
+        var y = anchor.Top + (anchor.Height - Height) / 2;
+        Location = new Point(
+            Math.Clamp(x, screen.Left, Math.Max(screen.Left, screen.Right - Width)),
+            Math.Clamp(y, screen.Top, Math.Max(screen.Top, screen.Bottom - Height)));
+    }
+
+    /// <summary>The owner window's screen bounds (the window passed to ShowDialog), or null when there is none.</summary>
+    private Rectangle? OwnerBounds()
+    {
+        const uint owner = 4; // GW_OWNER
+        var handle = IsHandleCreated ? GetWindow(Handle, owner) : IntPtr.Zero;
+        return handle != IntPtr.Zero && GetWindowRect(handle, out var r) ? Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom) : null;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr window, uint command);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr window, out NativeRect rect);
+
+    private struct NativeRect
+    {
+        public int Left, Top, Right, Bottom;
     }
 
     protected T AddField<T>(string label, T control) where T : Control

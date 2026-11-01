@@ -150,7 +150,56 @@ host.Permissions = new AgentPermissions { ControlSessions = AgentPermission.Off 
 var controlOff = await Call("click", new { pc = "WEB01", x = 1, y = 1 });
 Check("control Off is refused", controlOff.IsError && controlOff.Text.Contains("don't allow agents"), controlOff.Text);
 
+host.Permissions = new AgentPermissions { RecordSessions = AgentPermission.Ask };
+host.Approve = true;
+var started = await Call("start_recording", new { pc = "WEB01" });
+Check("start_recording asks, then records into the RDP Hub videos folder", !started.IsError && host.Session.IsRecording
+    && (host.Session.RecordingFolder == RdpHub.Platform.RecordingFolders.Preferred || host.Session.RecordingFolder == RdpHub.Platform.RecordingFolders.Fallback) && host.LastSummary?.Contains("web01.corp.contoso.com") == true
+    && host.LastDetails?.Contains("30 minutes") == true, started.Text);
+var twice = await Call("start_recording", new { pc = "WEB01" });
+Check("a second start_recording is refused", twice.IsError && twice.Text.Contains("already being recorded"), twice.Text);
+host.Approve = false;
+var stopped = await Call("stop_recording", new { pc = "WEB01" });
+Check("stop_recording needs no approval and reports the file", !stopped.IsError && !host.Session.IsRecording
+    && stopped.Text.Contains("RDP Hub - WEB01 - test.mp4") && stopped.Text.Contains("12.3"), stopped.Text);
+var notRecording = await Call("stop_recording", new { pc = "WEB01" });
+Check("stop_recording when nothing is recording explains", notRecording.IsError && notRecording.Text.Contains("isn't being recorded"), notRecording.Text);
+host.Permissions = new AgentPermissions { RecordSessions = AgentPermission.Off };
+var recordOff = await Call("start_recording", new { pc = "WEB01" });
+Check("record Off is refused", recordOff.IsError && recordOff.Text.Contains("don't allow agents") && !host.Session.IsRecording, recordOff.Text);
+
 Check("requests were logged", host.LogLines.Count >= 6, host.LogLines.Count.ToString());
+
+// The real encoder: two seconds of a moving square should make a playable MP4 (an "ftyp" box, then data).
+var videoPath = Path.Combine(Path.GetTempPath(), $"rdphub-smoke-{Guid.NewGuid():N}.mp4");
+var videoError = "";
+try
+{
+    var task = Task.Run(() =>
+    {
+        using var writer = new RdpHub.Platform.Mp4Writer(videoPath, new Size(640, 360));
+        using var frame = new Bitmap(640, 360, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+        for (var i = 0; i < 30; i++)
+        {
+            using (var g = Graphics.FromImage(frame))
+            {
+                g.Clear(Color.SteelBlue);
+                g.FillRectangle(Brushes.White, 20 * i, 150, 60, 60);
+            }
+            writer.Write(frame, TimeSpan.FromSeconds(i / 15.0), TimeSpan.FromSeconds(1 / 15.0));
+        }
+    });
+    task.Wait(TimeSpan.FromSeconds(60));
+}
+catch (Exception ex)
+{
+    videoError = ex.GetBaseException().Message;
+}
+var header = File.Exists(videoPath) ? File.ReadAllBytes(videoPath).Skip(4).Take(4).ToArray() : Array.Empty<byte>();
+var videoBytes = File.Exists(videoPath) ? new FileInfo(videoPath).Length : 0;
+Check("Mp4Writer encodes a real MP4", videoError.Length == 0 && Encoding.ASCII.GetString(header) == "ftyp" && videoBytes > 1000,
+    videoError.Length > 0 ? videoError : $"{videoBytes} bytes, header {Encoding.ASCII.GetString(header)}");
+if (File.Exists(videoPath)) File.Delete(videoPath);
 
 await server.StopAsync();
 Console.WriteLine(failures == 0 ? "ALL PASSED" : $"{failures} FAILED");
@@ -221,7 +270,7 @@ internal sealed class FakeHost : IAgentHost
         {
             return await action(Session);
         }
-        catch (ArgumentException ex)
+        catch (Exception ex) when (ex is not (McpException or OperationCanceledException)) // As the real host does.
         {
             throw new McpException(ex.Message, ex);
         }
@@ -253,6 +302,25 @@ internal sealed class FakeSession : ISessionDriver
     public Task ScrollAsync(Point at, int notches, CancellationToken ct) => Record($"scroll {notches} at {at.X},{at.Y}");
     public Task TypeAsync(string text, CancellationToken ct) => Record($"type {text}");
     public Task PressAsync(RdpHub.Core.Input.KeyChord chord, CancellationToken ct) => Record($"keys {string.Join(",", chord.VirtualKeys)}");
+    public bool IsRecording { get; private set; }
+    public string? RecordingFolder { get; private set; }
+
+    public async Task<string> StartRecordingAsync(string folder)
+    {
+        if (IsRecording) throw new InvalidOperationException("The session to WEB01 is already being recorded.");
+        IsRecording = true;
+        RecordingFolder = folder;
+        await Record("start recording");
+        return Path.Combine(folder, "RDP Hub - WEB01 - test.mp4");
+    }
+
+    public Task<RdpHub.Core.Recording.RecordingResult> StopRecordingAsync(string reason)
+    {
+        IsRecording = false;
+        Record($"stop recording ({reason})");
+        return Task.FromResult(new RdpHub.Core.Recording.RecordingResult(Path.Combine(RecordingFolder!, "RDP Hub - WEB01 - test.mp4"),
+            TimeSpan.FromSeconds(12.3), 2_500_000, reason));
+    }
 
     private Task Record(string action)
     {

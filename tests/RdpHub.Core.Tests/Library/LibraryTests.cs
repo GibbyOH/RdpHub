@@ -189,21 +189,20 @@ public sealed class JsonFileStoreTests
     }
 
     [Fact]
-    public void SmartCardSettings_RoundTrip_AndOldFilesDefaultToPassword()
+    public void SmartCardRedirection_RoundTrips_AndTheOldSignInSettingIsIgnored()
     {
         using var dir = new TempDirectory();
         var store = new JsonFileStore<HubData>(Path.Combine(dir.Path, "library.json"), () => HubData.Empty);
-        store.Save(HubData.Empty.WithConnection(new Connection { Host = "srv", SignIn = SignInMethod.SmartCard, RedirectSmartCards = true }));
+        store.Save(HubData.Empty.WithConnection(new Connection { Host = "srv", RedirectSmartCards = true }));
 
-        var loaded = Assert.Single(store.Load().Connections);
-        Assert.Equal(SignInMethod.SmartCard, loaded.SignIn);
-        Assert.True(loaded.RedirectSmartCards);
-        Assert.Contains("\"signIn\": \"SmartCard\"", File.ReadAllText(store.FilePath));
+        Assert.True(Assert.Single(store.Load().Connections).RedirectSmartCards);
 
-        var old = dir.Write("old.json", "{ \"groups\": [], \"connections\": [ { \"id\": \"5d1e7a3c-0000-4000-8000-000000000001\", \"host\": \"srv\" } ] }");
+        // Smart card used to be a per-PC "signIn" setting; it's now chosen in the sign-in prompt, and old files still load.
+        var old = dir.Write("old.json", "{ \"groups\": [], \"connections\": [ { \"id\": \"5d1e7a3c-0000-4000-8000-000000000001\", " +
+            "\"host\": \"srv\", \"signIn\": \"SmartCard\", \"redirectSmartCards\": true } ] }");
         var legacy = Assert.Single(new JsonFileStore<HubData>(old, () => HubData.Empty).Load().Connections);
-        Assert.Equal(SignInMethod.Password, legacy.SignIn);
-        Assert.False(legacy.RedirectSmartCards);
+        Assert.Equal("srv", legacy.Host);
+        Assert.True(legacy.RedirectSmartCards);
     }
 
     [Fact]
@@ -315,12 +314,26 @@ public sealed class SessionMathTests
     [Fact]
     public void BuildRdpFile_SmartCard_LetsTheCardChooseTheAccountAndRedirectsWhenAsked()
     {
-        var card = SessionMath.BuildRdpFile(new Connection { Host = "srv", UserName = "AD\\me", SignIn = SignInMethod.SmartCard, RedirectSmartCards = true });
-        var password = SessionMath.BuildRdpFile(new Connection { Host = "srv" });
+        var card = SessionMath.BuildRdpFile(new Connection { Host = "srv", UserName = "AD\\me", RedirectSmartCards = true }, smartCard: true);
+        var password = SessionMath.BuildRdpFile(new Connection { Host = "srv", UserName = "AD\\me" });
 
         Assert.Contains("redirectsmartcards:i:1\r\n", card);
         Assert.Contains("prompt for credentials:i:1\r\n", card);
         Assert.DoesNotContain("username", card); // The certificate on the card decides who signs in.
         Assert.DoesNotContain("redirectsmartcards", password); // Not chosen: mstsc keeps its own default.
+        Assert.Contains("prompt for credentials:i:0\r\n", password);
+        Assert.Contains("username:s:AD\\me\r\n", password);
+    }
+
+    [Fact]
+    public void BuildRdpFile_SignInAtPc_TurnsOffNlaSoThePcShowsItsOwnSignInScreen()
+    {
+        var atPc = SessionMath.BuildRdpFile(new Connection { Host = "srv", UserName = "AD\\me", SignInAtPc = true });
+        var password = SessionMath.BuildRdpFile(new Connection { Host = "srv" });
+
+        Assert.Contains("enablecredsspsupport:i:0\r\n", atPc);
+        Assert.Contains("prompt for credentials:i:0\r\n", atPc);
+        Assert.Contains("username:s:AD\\me\r\n", atPc); // Prefills the PC's sign-in screen.
+        Assert.DoesNotContain("enablecredsspsupport", password); // Not chosen: mstsc keeps NLA on.
     }
 }

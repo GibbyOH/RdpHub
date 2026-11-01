@@ -15,7 +15,7 @@ public sealed class LibraryBackupTests
             .WithConnection(new Connection
             {
                 Host = "web01.corp.contoso.com", DisplayName = "2019 IIS", UserName = @"CONTOSO\admin.user", GroupId = servers.Id,
-                MacAddress = "00-15-5D-38-6A-07", HyperVHost = "hvhost-01", SignIn = SignInMethod.SmartCard, RedirectSmartCards = true,
+                MacAddress = "00-15-5D-38-6A-07", HyperVHost = "hvhost-01", RedirectSmartCards = true,
             })
             .WithConnection(new Connection { Host = "hvhost-01", UserName = "administrator", GroupId = hosts.Id, Port = 3390 });
     }
@@ -44,7 +44,6 @@ public sealed class LibraryBackupTests
         var iis = restored.Connections.Single(c => c.DisplayName == "2019 IIS");
         Assert.Equal("00-15-5D-38-6A-07", iis.MacAddress);
         Assert.Equal("hvhost-01", iis.HyperVHost);
-        Assert.Equal(SignInMethod.SmartCard, iis.SignIn);
         Assert.True(iis.RedirectSmartCards);
         Assert.Equal(3390, restored.Connections.Single(c => c.Host == "hvhost-01").Port);
     }

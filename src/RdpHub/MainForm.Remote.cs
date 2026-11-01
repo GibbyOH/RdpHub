@@ -39,8 +39,11 @@ public sealed partial class MainForm
         return remote;
     }
 
-    /// <summary>The saved account for a PC, or null to use the Windows sign-in.</summary>
-    private StoredCredential? SavedCredential(Connection connection)
+    /// <summary>The PC's credential profile, else its own saved password; null when it has neither.</summary>
+    private StoredCredential? SavedCredential(Connection connection) => ProfileCredential(connection) ?? OwnCredential(connection);
+
+    /// <summary>The password saved for this PC alone, or null.</summary>
+    private static StoredCredential? OwnCredential(Connection connection)
     {
         try
         {
@@ -64,14 +67,26 @@ public sealed partial class MainForm
         }
     }
 
-    /// <summary>The PC's own saved account, else the default admin account, else null (your Windows sign-in).</summary>
-    private StoredCredential? RemoteCredential(Connection connection) => SavedCredential(connection) ?? DefaultCredential();
+    /// <summary>
+    /// The PC's profile or own saved account, else the default admin account, else your Windows sign-in (null account).
+    /// A PC an agent added gets only its own saved password, and is refused without one (see <see cref="RemoteAccounts"/>).
+    /// </summary>
+    private RemoteAccountChoice<StoredCredential> RemoteAccount(Connection connection)
+    {
+        var current = Current(connection) ?? connection;
+        return RemoteAccounts.Choose(current, () => SavedCredential(current), DefaultCredential);
+    }
 
     private StoredCredentialLookup CredentialLookup(Connection connection)
     {
         if (SavedCredential(connection) is { } saved)
         {
             return new StoredCredentialLookup(saved, null, IsPcOwn: true);
+        }
+        if (!RemoteAccount(connection).Allowed)
+        {
+            return new StoredCredentialLookup(null, "added by an agent with no password of its own saved: only a \"Run as\" account is used on it",
+                Refused: true);
         }
         return DefaultCredential() is { } fallback
             ? new StoredCredentialLookup(fallback, $"default account {fallback.UserName}")
@@ -83,7 +98,7 @@ public sealed partial class MainForm
         if (dialog.Credential is not { } credential) return;
         try
         {
-            if (dialog.Remember && connection is not null) CredentialStore.Write(connection.Host, credential);
+            if (dialog.Remember && connection is not null) RememberCredential(connection, credential);
             if (dialog.UseAsDefault) CredentialStore.WriteDefault(credential);
         }
         catch (Win32Exception ex)
@@ -95,10 +110,19 @@ public sealed partial class MainForm
     /// <summary>
     /// Runs a remote operation as the PC's saved account. If the PC refuses access, asks once for other
     /// credentials (optionally saving them) and tries again. Returns false if the user cancelled.
+    /// A PC an agent added with no password of its own is asked for up front, so the default admin account and the
+    /// Windows sign-in never reach it without the user typing an account for it.
     /// </summary>
     private async Task<(bool Ran, T? Result)> RunRemoteAsync<T>(Connection connection, string what, Func<T> operation)
     {
-        var credential = RemoteCredential(connection);
+        var account = RemoteAccount(connection);
+        var credential = account.Account;
+        if (!account.Allowed)
+        {
+            credential = AskRemoteCredential(connection, null, $"{connection.Title} was added by an agent, so RDP Hub won't use your default " +
+                "admin account or Windows sign-in on it. Enter an administrator account for that PC.");
+            if (credential is null) return (false, default);
+        }
         for (var attempt = 0; ; attempt++)
         {
             try
@@ -108,18 +132,24 @@ public sealed partial class MainForm
             }
             catch (RemoteAccessDeniedException) when (attempt == 0 && !IsDisposed)
             {
-                var problem = $"{connection.Title} refused access to {what} for {credential?.UserName ?? "your Windows account"}. " +
-                    "Enter an administrator account for that PC.";
-                using var dialog = new CredentialDialog(connection, credential?.UserName ?? connection.UserName, problem,
-                    offerDefault: DefaultCredential() is null);
-                if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Credential is null)
-                {
-                    return (false, default);
-                }
-                credential = dialog.Credential;
-                SaveCredentialChoices(connection, dialog);
+                credential = AskRemoteCredential(connection, credential, $"{connection.Title} refused access to {what} for " +
+                    $"{credential?.UserName ?? "your Windows account"}. Enter an administrator account for that PC.");
+                if (credential is null) return (false, default);
             }
         }
+    }
+
+    /// <summary>Asks for an account for a remote operation on the PC, saving it if the user chose to. Null if cancelled.</summary>
+    private StoredCredential? AskRemoteCredential(Connection connection, StoredCredential? tried, string problem)
+    {
+        using var dialog = new CredentialDialog(connection, tried?.UserName ?? connection.UserName, problem,
+            offerDefault: DefaultCredential() is null, rememberText: RememberText(connection));
+        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Credential is null)
+        {
+            return null;
+        }
+        SaveCredentialChoices(connection, dialog);
+        return dialog.Credential;
     }
 
     private async Task PowerAsync(PowerActionKind kind)
@@ -260,8 +290,8 @@ public sealed partial class MainForm
             {
                 var note = missing == 0
                     ? "Account to use in this window on PCs that have no password of their own saved."
-                    : $"{missing} of the selected PC(s) have no saved password, and no default admin account is set. " +
-                      "Enter an administrator account for them, or cancel to try your Windows sign-in.";
+                    : $"{missing} of the selected PC(s) have no saved password RDP Hub will use on them. Enter an administrator " +
+                      "account for them, or cancel to try your Windows sign-in (never used on PCs an agent added).";
                 using var dialog = new CredentialDialog("Run as", targets[0].UserName ?? LastUserName(), note, "Use this account",
                     offerRemember: false, offerDefault: true, defaultChecked: true);
                 if (dialog.ShowDialog(this) != DialogResult.OK) return null;
@@ -274,7 +304,8 @@ public sealed partial class MainForm
     /// <summary>
     /// Records MAC addresses so offline PCs can be woken later: free via ARP for PCs on this PC's subnet,
     /// otherwise by asking the PC over WinRM. In the background, WinRM is only used once an admin account is
-    /// saved, one PC at a time, once per PC per run.
+    /// saved, one PC at a time, once per PC per run. A PC an agent added is only asked with its own saved password,
+    /// even when the user asks from the menu.
     /// </summary>
     private async Task LearnMacsAsync(IEnumerable<Connection> candidates, bool explicitRequest)
     {
@@ -286,16 +317,22 @@ public sealed partial class MainForm
         {
             var address = await Task.Run(() => LastKnownAddress(target.Host));
             var mac = address is null ? null : await Task.Run(() => WakeOnLan.LearnFromArp(address));
-            var account = RemoteCredential(target);
-            if (mac is null && address is not null && (explicitRequest || account is not null))
+            var account = RemoteAccount(target);
+            if (mac is null && address is not null && account.Allowed && (explicitRequest || account.Account is not null))
             {
-                var result = await RemotePowerShell.RunAsync(target.Host, account, RemoteScript.MacQuery, TimeSpan.FromSeconds(45), CancellationToken.None);
+                var result = await RemotePowerShell.RunAsync(target.Host, account.Account, RemoteScript.MacQuery, TimeSpan.FromSeconds(45), CancellationToken.None);
                 var adapters = RemoteScript.ParseMacQuery(result.Output);
                 // Only trust the adapter that actually carries the address we reach the PC on.
                 mac = adapters.FirstOrDefault(a => a.Ips.Contains(address.ToString())).Mac;
             }
             if (mac is not null) learned[target.Id] = mac;
-            else if (explicitRequest) failed.Add(target.Title);
+            else if (explicitRequest)
+            {
+                failed.Add(account.Allowed
+                    ? $"{target.Title}: not found (the PC must be online, and WinRM reachable if it's on another subnet)"
+                    : $"{target.Title}: not found on this subnet, and it was added by an agent with no password of its own saved " +
+                      "(edit it, or save its password, to let RDP Hub ask it)");
+            }
         }
         if (IsDisposed) return;
         if (learned.Count > 0)
@@ -305,8 +342,7 @@ public sealed partial class MainForm
         }
         if (explicitRequest)
         {
-            ReportRemote($"Found MAC addresses for {learned.Count} of {targets.Length} PC(s).",
-                failed.Select(f => $"{f}: not found (the PC must be online, and WinRM reachable if it's on another subnet)").ToList());
+            ReportRemote($"Found MAC addresses for {learned.Count} of {targets.Length} PC(s).", failed);
         }
     }
 

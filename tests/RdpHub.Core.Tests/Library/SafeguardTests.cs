@@ -21,6 +21,7 @@ public sealed class SafeguardTests
         new Connection { Host = "192.168.0.20", Source = ConnectionSource.Discovered, IsFavorite = true },
         new Connection { Host = "192.168.0.20", Source = ConnectionSource.Discovered, LastConnectedAt = DateTimeOffset.UnixEpoch },
         new Connection { Host = "192.168.0.20", Source = ConnectionSource.Discovered, UserName = @"AD\me" },
+        new Connection { Host = "192.168.0.20", Source = ConnectionSource.Discovered, CredentialProfileId = Guid.NewGuid() },
         new Connection { Host = "192.168.0.20", Source = ConnectionSource.Discovered, GroupId = Guid.NewGuid() },
     };
 

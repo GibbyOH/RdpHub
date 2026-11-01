@@ -16,7 +16,7 @@ public sealed class AgentPermissionsTests
         Assert.Equal(AgentPermission.Allow, p.For(AgentCapability.OpenSessions));
         foreach (var change in new[] { AgentCapability.RunPowerShell, AgentCapability.RunSavedScripts, AgentCapability.RestartAndShutDown,
                      AgentCapability.SignOutAndMessage, AgentCapability.Wake, AgentCapability.EditLibrary,
-                     AgentCapability.ViewSessionScreens, AgentCapability.ControlSessions })
+                     AgentCapability.ViewSessionScreens, AgentCapability.ControlSessions, AgentCapability.RecordSessions })
         {
             Assert.Equal(AgentPermission.Ask, p.For(change));
         }

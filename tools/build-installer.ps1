@@ -3,6 +3,8 @@
   Builds the RDP Hub installer: runs the tests, publishes self-contained x64 and ARM64 builds,
   then compiles installer\RdpHub.iss with Inno Setup into installer\Output\RdpHub-Setup-<version>.exe (x64 + ARM64)
   and installer\Output\rdphub_arm64_setup_<version>.exe (ARM64 only).
+  Signed installers are then copied to $ShareDir (\\ds118\installers\Quantex Secure\RDP Hub), replacing the older
+  ones there, so the share always holds just the current version. -NoCopy skips that.
   The app's own files, both installers and their uninstallers are signed. Needs the Windows SDK's signtool.exe.
   - By default, with your GIBSON-CA code signing certificate (Cert:\CurrentUser\My). Only PCs that trust
     GIBSON-CA see it as valid, so this is for test builds.
@@ -21,6 +23,8 @@ param(
     [switch]$SkipTests,
     [switch]$Release,
     [switch]$NoSign,
+    [switch]$NoCopy,
+    [string]$ShareDir = '\\ds118\installers\Quantex Secure\RDP Hub',
     # The GIBSON-CA certificate to use; by default the newest valid one in Cert:\CurrentUser\My.
     [string]$CertThumbprint
 )
@@ -106,7 +110,8 @@ if (-not $NoSign) {
 Invoke-Step 'Compile installer (x64 + ARM64)' { & $iscc /Q @isccSign installer\RdpHub.iss }
 Invoke-Step 'Compile installer (ARM64 only)' { & $iscc /Q @isccSign /DArch=arm64 installer\RdpHub.iss }
 
-foreach ($pattern in 'RdpHub-Setup-*.exe', 'rdphub_arm64_setup_*.exe') {
+$patterns = 'RdpHub-Setup-*.exe', 'rdphub_arm64_setup_*.exe'
+$setups = foreach ($pattern in $patterns) {
     $setup = Get-ChildItem installer\Output -Filter $pattern | Sort-Object LastWriteTime | Select-Object -Last 1
     Write-Host ("Installer: {0} ({1:N0} MB)" -f $setup.FullName, ($setup.Length / 1MB)) -ForegroundColor Green
     if (-not $NoSign) {
@@ -114,4 +119,25 @@ foreach ($pattern in 'RdpHub-Setup-*.exe', 'rdphub_arm64_setup_*.exe') {
         if ($sig.Status -ne 'Valid') { throw "$($setup.Name) is not validly signed ($($sig.Status))." }
         Write-Host "  Signed by $($sig.SignerCertificate.Subject)" -ForegroundColor Green
     }
+    $setup
+}
+
+# Unsigned builds stay local, so the share only ever holds installers people can run.
+if ($NoCopy -or $NoSign) { return }
+Write-Host "==> Copy to $ShareDir" -ForegroundColor Cyan
+try {
+    New-Item -ItemType Directory -Path $ShareDir -Force | Out-Null
+    $setups | Copy-Item -Destination $ShareDir -Force
+    # Older versions go once the new ones are in place, so the share is never left without an installer.
+    Get-ChildItem $ShareDir -File | Where-Object {
+        $name = $_.Name
+        ($patterns | Where-Object { $name -like $_ }) -and $name -notin $setups.Name
+    } | ForEach-Object {
+        Remove-Item $_.FullName -Force
+        Write-Host "  Removed older $($_.Name)"
+    }
+    $setups | ForEach-Object { Write-Host "  Copied $($_.Name)" -ForegroundColor Green }
+} catch {
+    # The installers are built and signed either way; only the copy failed.
+    Write-Warning "Couldn't copy the installers to $ShareDir`: $($_.Exception.Message)"
 }

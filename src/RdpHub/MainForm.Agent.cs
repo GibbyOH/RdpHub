@@ -110,7 +110,7 @@ public sealed partial class MainForm : IAgentHost
     {
         var permission = _settings.AgentPermissions.For(capability);
         var label = AgentPermissions.Describe(capability);
-        var isSession = AgentGrants.AppliesTo(capability);
+        var isSession = AgentPermissions.IsAboutOpenSession(capability);
         // Session requests carry only a fixed note in their details (and any typed text is previewed in the summary),
         // so log just the summary: the note would fill the log, and typed text can be private.
         var logDetail = details is null || isSession ? summary : $"{summary} | {Shorten(details, 4000)}";
@@ -379,11 +379,8 @@ public sealed partial class MainForm : IAgentHost
     private StoredCredential? AgentCredential(Connection pc)
     {
         var current = Current(pc) ?? pc;
-        if (current.Source != ConnectionSource.AddedByAgent)
-        {
-            return RemoteCredential(current);
-        }
-        return SavedCredential(current) ?? throw new McpException(
+        var account = RemoteAccount(current);
+        return account.Allowed ? account.Account : throw new McpException(
             $"{current.Title} ({current.Address}) was added by an agent and has no password of its own saved, so RDP Hub won't sign in to it. " +
             "The user can edit it in RDP Hub (or connect once and save its password) to allow this.");
     }

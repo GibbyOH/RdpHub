@@ -18,7 +18,7 @@ A personal remote desktop manager that adds the things Windows App doesn't have:
 - **Windows 11 look.** Light and dark themes follow your Windows setting (or pick one in Settings), with your accent colour, a navigation pane, card/list/details views, and Fluent menus and dialogs.
 - **Live online status.** Every PC's RDP port is checked every 30 seconds (adjustable or off in Settings): a green dot with the response time, and an **Online** filter.
 - **Menu bar** under the title:
-  - **File:** add PC, scan, import, script library, settings.
+  - **File:** add PC, scan, import, script library, credentials, settings.
   - **Script library** (File or Remote menu):
     - Create, edit, rename, duplicate and delete your PowerShell scripts.
     - Built-in scripts are read-only; Duplicate makes an editable copy.
@@ -27,15 +27,25 @@ A personal remote desktop manager that adds the things Windows App doesn't have:
   - **Session:** acts on the tab in front. Ctrl+Alt+Del, reconnect, disconnect, sign out, disconnect all, sign out of all, full screen, switch sessions.
   - **Remote:** acts on the open session's PC, or the PCs selected on Home.
 - **Full screen.** Hides the menu bar and tabs. Ctrl+Alt+Break toggles it.
+- **Credential profiles** (Credentials in the navigation pane, or File → Credentials…):
+  - Save named accounts (a profile name, user name and password) once and use them on any number of PCs.
+  - Pick a profile when you edit a PC, or click **Use on PCs…** in the Credentials window to tick the PCs that use it.
+  - A PC with a profile signs in with it and uses it for remote actions, ahead of a password saved for that PC alone and the default admin account.
+  - Passwords are kept in Windows Credential Manager and never shown again; leave Password empty to keep the saved one. If a sign-in fails, the prompt offers to update the profile.
+  - Tick **Smart card only** for an account that signs in with a smart card or security key. It saves no password, and the user name is optional. Its PCs go straight to the card prompt when you connect. Remote actions on them use the PC's own saved account or the default admin account.
+  - Backups leave out profiles and which PCs use them. A PC an AI agent added never uses a profile until you edit it.
 - **Smart cards and security keys** (PIV cards, YubiKey in PIV mode, other smart cards with a Windows driver, Windows Hello):
-  - Edit a PC and set **Sign in with: Smart card or security key**. Windows asks you to pick the certificate and enter its PIN when you connect, and no password is saved. This works for accounts set to "smart card required".
+  - Click **Use smart card** in the sign-in prompt. The session opens with the same Windows Security prompt mstsc shows: pick the certificate and enter its PIN. RDP Hub never sees the PIN, and nothing is saved. This works for accounts set to "smart card required". If the card sign-in fails, the tab stays open with the reason; **Reconnect** asks again.
+  - For an account that always uses its card, make a **Smart card only** credential profile and give it to the PCs.
+  - If Windows' own Remote Desktop Connection saved a password for the PC ("Remember me"), the session signs in with it and never asks for the card. **Forget saved password** removes both RDP Hub's and Windows' saved password for the selected PCs.
   - **Make my smart cards and security keys usable inside the session** passes the card through to the remote PC.
   - **Sign out** on a smart card session first shows the account it found, then asks before signing it out.
   - Remote actions on these PCs still use their saved or default admin account. Using the card for remote actions is planned.
+- **Sign in on the PC's own sign-in screen** (edit a PC and tick the option). The session opens on the PC's Windows sign-in screen, as if you were at its keyboard, and you sign in there with a password, PIN or smart card. RDP Hub sends no account. This turns off Network Level Authentication for the connection, so the PC must allow connections without it ("Allow connections only from computers running Remote Desktop with Network Level Authentication" unticked). The PC's saved account or profile is still used for remote actions.
 - **AI agent access (MCP)** (File → Agent access (MCP)). Off by default.
   - **Connecting:** agents such as Claude Code connect to RDP Hub's MCP server at `http://localhost:47830/mcp`, using an access token kept in Windows Credential Manager. **Copy setup command** gives the ready-made `claude mcp add` line.
   - **Who:** this PC only, or listed addresses and networks too.
-  - **What:** each kind of action is set to **Off**, **Ask me** or **Allow**. The kinds are: viewing PCs, signed-in users, opening sessions, saved scripts, any PowerShell, restart/shut down, sign out/message, wake, editing the library, seeing open sessions' screens, and using the keyboard and mouse in open sessions.
+  - **What:** each kind of action is set to **Off**, **Ask me** or **Allow**. The kinds are: viewing PCs, signed-in users, opening sessions, saved scripts, any PowerShell, restart/shut down, sign out/message, wake, editing the library, seeing open sessions' screens, using the keyboard and mouse in open sessions, and recording open sessions.
   - **Ask me:** shows the request with the real address and the full script, to approve or deny. It's denied automatically after two minutes.
   - **Agent-added PCs:** always ask, and only use a password saved for that PC.
   - **Log:** every request is written to `agent-log.txt`.
@@ -46,9 +56,15 @@ A personal remote desktop manager that adds the things Windows App doesn't have:
     - Both default to **Ask me**. The prompt says up front that approving covers that signed-in session for 10 minutes; controlling it includes seeing it. The approval ends when the session closes or reconnects, and denying any request from that agent ends all of its approvals.
     - One action runs at a time, and none while an approval prompt is open. Clicks use the agent's latest screenshot, so if the desktop has changed size since then, RDP Hub asks the agent for a new screenshot instead of clicking in the wrong place.
     - Sessions to the PC RDP Hub runs on are refused. Screenshots come only from RDP Hub's own window, never by copying the screen, so windows on top of it (an approval prompt, a password manager) are never sent.
+  - **Recording demos** (start_recording, stop_recording):
+    - Records a signed-in session to an MP4 in `Videos\RDP Hub`, at up to 1920×1080 and 15 frames a second, using Windows' own H.264 encoder (hardware when there is one). RDP Hub picks the file name; agents can't choose where files go.
+    - The agent's pointer is drawn into the video, with a ring on each click, and its moves glide while recording, since the agent's input never moves the real cursor.
+    - Defaults to **Ask me**, once per recording; stopping never asks. While recording, the window title starts with "● Recording". It stops when the agent stops it, you choose **Session → Stop recording**, the session ends or its tab closes, after 30 minutes, or when RDP Hub quits (which waits a few seconds for the file to finish).
+    - If your Videos folder syncs to OneDrive, recordings are uploaded there too; the approval prompt says so.
+    - Keep the session's tab in front: when it's hidden or RDP Hub is minimized, the video holds the last picture.
     - With the keyboard and mouse an agent can do anything you could do in that session, including running commands, so it gets around the per-script approval for PowerShell. Only allow it for sessions you'd hand over.
 - **Backup and restore** (File menu):
-  - **Back up PCs and groups…** saves an encrypted `.rdpbackup` file with your groups and PCs, including addresses, ports, MAC addresses, Hyper-V hosts and sign-in method. It never includes user names, and passwords are never in RDP Hub's files.
+  - **Back up PCs and groups…** saves an encrypted `.rdpbackup` file with your groups and PCs, including addresses, ports, MAC addresses, Hyper-V hosts and smart card redirection. It never includes user names, and passwords are never in RDP Hub's files.
   - The file is protected with a password you choose: AES-256-GCM, with the key derived using PBKDF2-SHA256 (600,000 rounds, random salt). A forgotten password can't be recovered.
   - **Restore from backup…** either **adds missing** groups and PCs, keeping everything you have, or **replaces all**. Replace all first saves the current library to `%APPDATA%\RdpHub\backups`.
   - Restore also accepts older unencrypted backups and a plain `library.json`, for example from another PC or the iPad app. Entries with an invalid address or port are left out, and the restore window lists the PCs before anything is saved.

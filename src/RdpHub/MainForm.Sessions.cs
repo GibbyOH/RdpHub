@@ -13,6 +13,7 @@ namespace RdpHub;
 public sealed partial class MainForm
 {
     private readonly List<RdpSessionView> _sessions = new();
+    private static readonly TimeSpan RecordingFinishTimeout = TimeSpan.FromSeconds(5);
     private object _activeKey = HomeKey;
 
     private void ConnectSelected()
@@ -42,34 +43,16 @@ public sealed partial class MainForm
             RemoveSession(existing);
         }
 
-        // Smart card PCs use the Windows Security prompt (card certificate and PIN) every time; nothing is saved.
-        if (connection.SignIn == SignInMethod.SmartCard)
-        {
-            if (AskSmartCard(connection, problem: null) is { } card)
-            {
-                StartSession(connection, card);
-            }
-            return;
-        }
-        var credential = ResolveCredential(connection, problem: null);
+        // Signing in at the PC sends no account at all. A smart card only profile goes straight to the session's Windows
+        // Security prompt (card and PIN); nothing is saved.
+        var credential = connection.SignInAtPc ? StoredCredential.AtPc
+            : UsesCardProfile(connection) ? StoredCredential.SmartCard
+            : ResolveCredential(connection, problem: null);
         if (credential is null)
         {
             return;
         }
         StartSession(connection, credential);
-    }
-
-    private StoredCredential? AskSmartCard(Connection connection, string? problem)
-    {
-        try
-        {
-            return SmartCardPrompt.Ask(this, connection.Title, problem);
-        }
-        catch (Win32Exception ex)
-        {
-            SetStatus($"Couldn't show the smart card prompt: {ex.Message}");
-            return null;
-        }
     }
 
     /// <param name="credential">A user name and password, or a smart card certificate and PIN.</param>
@@ -103,6 +86,7 @@ public sealed partial class MainForm
         view.Ended += (_, e) => OnSessionEnded(view, e);
         view.CloseRequested += (_, _) => RemoveSession(view);
         view.FullScreenToggleRequested += (_, _) => BeginInvoke(ToggleFullScreen);
+        view.RecordingChanged += (_, e) => OnRecordingChanged(view, e);
 
         _sessions.Add(view);
         _content.Controls.Add(view);
@@ -126,43 +110,42 @@ public sealed partial class MainForm
         SaveLibrary(_data.WithConnection(connection with
         {
             LastConnectedAt = DateTimeOffset.UtcNow,
-            // A card's user name is a certificate reference, not something to show or reuse.
-            UserName = connection.UserName ?? (SmartCardPrompt.IsCardCredential(credential.UserName) ? null : credential.UserName),
+            // A card's user name is a certificate reference, not something to show or reuse; a profile's lives in the profile.
+            UserName = connection.UserName
+                ?? (credential.IsSmartCard || credential.IsAtPc || ActiveProfile(connection) is not null ? null : credential.UserName),
         }));
     }
 
-    /// <summary>Uses a saved password when there is one, otherwise asks.</summary>
+    /// <summary>Uses the PC's credential profile or saved password when there is one, otherwise asks.</summary>
     private StoredCredential? ResolveCredential(Connection connection, string? problem)
     {
-        StoredCredential? saved = null;
-        try
-        {
-            saved = problem is null ? CredentialStore.Read(connection.Host) : null;
-        }
-        catch (Win32Exception ex)
-        {
-            SetStatus($"Couldn't read saved password: {ex.Message}");
-        }
-        if (saved is not null)
+        if (problem is null && SavedCredential(connection) is { } saved)
         {
             return saved;
         }
+        return AskCredential(connection, problem);
+    }
 
-        using var dialog = new CredentialDialog(connection, connection.UserName ?? LastUserName(), problem);
-        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Credential is null)
+    /// <summary>
+    /// The sign-in prompt: a user name and password, or "Use smart card" for the session's own Windows Security card
+    /// prompt. Null if the user cancelled.
+    /// </summary>
+    private StoredCredential? AskCredential(Connection connection, string? problem)
+    {
+        var userName = PasswordProfile(connection)?.UserName ?? connection.UserName ?? LastUserName();
+        using var dialog = new CredentialDialog(connection, userName, problem, rememberText: RememberText(connection), offerSmartCard: true);
+        var result = dialog.ShowDialog(this);
+        if (result == CredentialDialog.SmartCardChosen)
+        {
+            return StoredCredential.SmartCard;
+        }
+        if (result != DialogResult.OK || dialog.Credential is null)
         {
             return null;
         }
         if (dialog.Remember)
         {
-            try
-            {
-                CredentialStore.Write(connection.Host, dialog.Credential);
-            }
-            catch (Win32Exception ex)
-            {
-                SetStatus($"Couldn't save password: {ex.Message}");
-            }
+            RememberCredential(connection, dialog.Credential);
         }
         return dialog.Credential;
     }
@@ -215,21 +198,18 @@ public sealed partial class MainForm
             {
                 return;
             }
-            if (e.IsLogonFailure)
+            // A smart card sign-in that failed keeps its tab open showing why; Reconnect shows the card prompt again. No saved
+            // password was used, so nothing is forgotten.
+            if (e.IsLogonFailure && !view.UsesSmartCard && !view.SignsInAtPc)
             {
+                var failed = view.SignedInAs;
                 RemoveSession(view);
-                // Smart card PC (wrong PIN, wrong certificate…): show the card prompt again with the reason.
-                // Checked on the current settings, so a PC switched to smart card while its tab was open is handled too.
-                if (Current(view.Connection) is { SignIn: SignInMethod.SmartCard } cardPc)
+                // A password that failed: forget it if it was this PC's own saved one, and ask again. A profile's password is
+                // shared by other PCs, so it stays; the prompt offers to update it.
+                if (failed is not null && OwnCredential(view.Connection) == failed)
                 {
-                    if (AskSmartCard(cardPc, $"Sign-in failed: {e.Message}") is { } card)
-                    {
-                        StartSession(cardPc, card);
-                    }
-                    return;
+                    TryDeleteCredential(view.Connection.Host);
                 }
-                // A password that failed: forget it and ask again.
-                TryDeleteCredential(view.Connection.Host);
                 var credential = ResolveCredential(view.Connection, $"Sign-in failed: {e.Message}");
                 if (credential is not null && Current(view.Connection) is { } connection)
                 {
@@ -259,6 +239,64 @@ public sealed partial class MainForm
             return;
         }
         view.Disconnect(); // Ended fires next and removes the tab.
+    }
+
+    /// <summary>The window title for a session tab, flagged while it's being recorded so the user always knows.</summary>
+    private static string SessionWindowTitle(RdpSessionView view) =>
+        (view.IsRecording ? "● Recording — " : "") + $"{view.Connection.Title} — RDP Hub";
+
+    private void OnRecordingChanged(RdpSessionView view, RecordingChangedEventArgs e)
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+        if (ReferenceEquals(_activeKey, view))
+        {
+            Text = SessionWindowTitle(view);
+        }
+        if (e.Started)
+        {
+            SetStatus($"Recording {view.Connection.Title} to {e.Path}");
+        }
+        else if (e.Result is { } done)
+        {
+            SetStatus($"Saved a {done.Length.TotalSeconds:0}-second recording of {view.Connection.Title} ({done.StopReason}): {done.Path}");
+        }
+        else
+        {
+            SetStatus($"Recording {view.Connection.Title} failed: {e.Error?.Message}");
+        }
+    }
+
+    /// <summary>Session → Stop recording: the user can always end an agent's recording. Each file finishes in the background.</summary>
+    private void StopRecordingsByUser()
+    {
+        foreach (var view in _sessions.Where(s => s.IsRecording).ToArray())
+        {
+            _ = view.StopRecordingAsync("you stopped it"); // The result arrives through RecordingChanged.
+        }
+    }
+
+    /// <summary>
+    /// Stops every recording and gives their files a few seconds to finish, so quitting doesn't leave an unplayable MP4.
+    /// Safe to wait on: the encoders never need this (UI) thread.
+    /// </summary>
+    private void FinishRecordings()
+    {
+        var finishing = _sessions.Where(s => s.IsRecording).Select(s => s.StopRecordingAsync("RDP Hub was closed")).ToArray();
+        if (finishing.Length == 0)
+        {
+            return;
+        }
+        try
+        {
+            Task.WaitAll(finishing, RecordingFinishTimeout);
+        }
+        catch (AggregateException)
+        {
+            // A failed recording has nothing left to finish.
+        }
     }
 
     private void RemoveSession(RdpSessionView view)
@@ -309,7 +347,7 @@ public sealed partial class MainForm
         ReinstallHotkeys();
         if (key is RdpSessionView view)
         {
-            Text = $"{view.Connection.Title} — RDP Hub";
+            Text = SessionWindowTitle(view);
             view.FocusSession();
         }
         else
@@ -421,7 +459,9 @@ public sealed partial class MainForm
             var file = Path.Combine(Path.GetTempPath(), $"RdpHub-{connection.Id:N}.rdp");
             try
             {
-                File.WriteAllText(file, SessionMath.BuildRdpFile(connection));
+                // A PC that signs in with a profile has no user name of its own; prefill the profile's.
+                File.WriteAllText(file, SessionMath.BuildRdpFile(connection with { UserName = connection.UserName ?? PasswordProfile(connection)?.UserName },
+                    smartCard: UsesCardProfile(connection))); // Ignored when the PC signs in at its own screen.
             }
             catch (InvalidOperationException ex)
             {

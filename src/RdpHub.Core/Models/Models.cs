@@ -17,20 +17,25 @@ public enum ConnectionSource
     AddedByAgent,
 }
 
-/// <summary>How a saved PC is signed in to.</summary>
-public enum SignInMethod
-{
-    /// <summary>User name and password (saved in Credential Manager or asked for).</summary>
-    Password,
-
-    /// <summary>A certificate on a smart card or security key (PIV card, YubiKey, Windows Hello): Windows asks for the PIN.</summary>
-    SmartCard,
-}
-
 /// <summary>A user-defined folder of connections, like the old Remote Desktop app's groups.</summary>
 public sealed record Group(Guid Id, string Name)
 {
     public static Group Create(string name) => new(Guid.NewGuid(), name.Trim());
+}
+
+/// <summary>
+/// A named account (user name and password) that several PCs can sign in with. Only the name and user name are kept
+/// here; the password lives in Windows Credential Manager under the profile's id.
+/// </summary>
+public sealed record CredentialProfile(Guid Id, string Name, string UserName)
+{
+    public static CredentialProfile Create(string name, string userName) => new(Guid.NewGuid(), name.Trim(), userName.Trim());
+
+    /// <summary>
+    /// The account signs in only with a smart card or security key (PIV card, YubiKey, Windows Hello): its PCs go straight
+    /// to the Windows Security card prompt, and no password is saved. The user name is optional, for reference only.
+    /// </summary>
+    public bool SmartCardOnly { get; init; }
 }
 
 /// <summary>A saved remote PC. Immutable; change it with <c>with</c> expressions.</summary>
@@ -55,11 +60,17 @@ public sealed record Connection
     /// <summary>The Hyper-V host this PC runs on as a VM, asked first when waking it. Set in Edit or learned on wake.</summary>
     public string? HyperVHost { get; init; }
 
-    /// <summary>Password or smart card. With a smart card no password is asked for or saved.</summary>
-    public SignInMethod SignIn { get; init; } = SignInMethod.Password;
-
     /// <summary>Make this PC's smart cards and security keys usable inside the remote session.</summary>
     public bool RedirectSmartCards { get; init; }
+
+    /// <summary>
+    /// Sign in on the PC's own Windows sign-in screen, as at its keyboard, instead of with an account from RDP Hub. Turns
+    /// off Network Level Authentication for the connection, so the PC must allow connections without it.
+    /// </summary>
+    public bool SignInAtPc { get; init; }
+
+    /// <summary>The credential profile this PC signs in with (and uses for remote actions), if one is chosen.</summary>
+    public Guid? CredentialProfileId { get; init; }
 
     /// <summary>Name shown in the UI: the display name, or the host when none is set.</summary>
     [JsonIgnore]
@@ -70,15 +81,47 @@ public sealed record Connection
     public string Address => Port == DefaultPort ? Host : $"{Host}:{Port}";
 }
 
-/// <summary>The whole saved library: groups and the connections in them.</summary>
+/// <summary>The whole saved library: groups, the connections in them, and credential profiles.</summary>
 public sealed record HubData(IReadOnlyList<Group> Groups, IReadOnlyList<Connection> Connections)
 {
     public static HubData Empty { get; } = new(Array.Empty<Group>(), Array.Empty<Connection>());
 
-    /// <summary>Replaces missing lists (for example "groups": null in a hand-edited file) with empty ones.</summary>
-    public HubData Normalize() => new(Groups ?? Array.Empty<Group>(), Connections ?? Array.Empty<Connection>());
+    public IReadOnlyList<CredentialProfile> CredentialProfiles { get; init; } = Array.Empty<CredentialProfile>();
+
+    /// <summary>
+    /// Replaces missing lists (for example "groups": null in a hand-edited file) with empty ones, and a profile's missing
+    /// name or user name with "".
+    /// </summary>
+    public HubData Normalize() => new(Groups ?? Array.Empty<Group>(), Connections ?? Array.Empty<Connection>())
+    {
+        CredentialProfiles = CredentialProfiles?.Where(p => p is not null)
+            .Select(p => p.Name is null || p.UserName is null ? p with { Name = p.Name ?? "", UserName = p.UserName ?? "" } : p)
+            .ToArray() ?? Array.Empty<CredentialProfile>(),
+    };
 
     public Group? FindGroup(Guid? id) => id is null ? null : Groups.FirstOrDefault(g => g.Id == id);
+
+    public CredentialProfile? FindProfile(Guid? id) => id is null ? null : CredentialProfiles.FirstOrDefault(p => p.Id == id);
+
+    /// <summary>The PCs set to sign in with a profile.</summary>
+    public IReadOnlyList<Connection> ConnectionsUsing(Guid profileId) =>
+        Connections.Where(c => c.CredentialProfileId == profileId).ToArray();
+
+    public HubData WithProfile(CredentialProfile profile)
+    {
+        var exists = CredentialProfiles.Any(p => p.Id == profile.Id);
+        var list = exists
+            ? CredentialProfiles.Select(p => p.Id == profile.Id ? profile : p).ToArray()
+            : CredentialProfiles.Append(profile).ToArray();
+        return this with { CredentialProfiles = list };
+    }
+
+    /// <summary>Removes a profile; the PCs that used it go back to their own saved password, or asking.</summary>
+    public HubData WithoutProfile(Guid id) => this with
+    {
+        CredentialProfiles = CredentialProfiles.Where(p => p.Id != id).ToArray(),
+        Connections = Connections.Select(c => c.CredentialProfileId == id ? c with { CredentialProfileId = null } : c).ToArray(),
+    };
 
     public Group? FindGroupByName(string name) =>
         Groups.FirstOrDefault(g => string.Equals(g.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -105,7 +148,9 @@ public sealed record HubData(IReadOnlyList<Group> Groups, IReadOnlyList<Connecti
     }
 
     /// <summary>Removes a group; its connections move to "Ungrouped" rather than being deleted.</summary>
-    public HubData WithoutGroup(Guid id) => new(
-        Groups.Where(g => g.Id != id).ToArray(),
-        Connections.Select(c => c.GroupId == id ? c with { GroupId = null } : c).ToArray());
+    public HubData WithoutGroup(Guid id) => this with
+    {
+        Groups = Groups.Where(g => g.Id != id).ToArray(),
+        Connections = Connections.Select(c => c.GroupId == id ? c with { GroupId = null } : c).ToArray(),
+    };
 }

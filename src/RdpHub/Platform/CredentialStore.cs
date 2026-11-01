@@ -4,15 +4,34 @@ using System.Text;
 
 namespace RdpHub.Platform;
 
-public sealed record StoredCredential(string UserName, string Password);
+public sealed record StoredCredential(string UserName, string Password)
+{
+    /// <summary>
+    /// Sign in with a smart card or security key in the Remote Desktop control's own Windows Security prompt, as mstsc
+    /// does. RDP Hub never sees the card or PIN, and nothing is saved.
+    /// </summary>
+    public static StoredCredential SmartCard { get; } = new("", "");
+
+    /// <summary>
+    /// Sign in on the PC's own Windows sign-in screen (password, PIN or smart card), as at its keyboard. RDP Hub sends no
+    /// account and connects without Network Level Authentication.
+    /// </summary>
+    public static StoredCredential AtPc { get; } = new("", "");
+
+    public bool IsSmartCard => ReferenceEquals(this, SmartCard);
+
+    public bool IsAtPc => ReferenceEquals(this, AtPc);
+}
 
 /// <summary>
-/// Saves passwords in Windows Credential Manager (protected by DPAPI for the signed-in user),
-/// under targets named "RdpHub:&lt;host&gt;". Nothing is written to the app's own files.
+/// Saves passwords in Windows Credential Manager (protected by DPAPI for the signed-in user), under targets named
+/// "RdpHub:&lt;host&gt;" for a PC's own password and "RdpHub/profile/&lt;id&gt;" for a credential profile. No password
+/// is written to the app's own files.
 /// </summary>
 public static class CredentialStore
 {
     private const int CredTypeGeneric = 1;
+    private const int CredTypeDomainPassword = 2;
     private const int CredPersistLocalMachine = 2;
     private const int ErrorNotFound = 1168;
 
@@ -27,12 +46,27 @@ public static class CredentialStore
 
     public static bool Delete(string host) => DeleteTarget(TargetFor(host));
 
+    /// <summary>
+    /// Removes the password Windows' own Remote Desktop Connection saved for the PC ("Remember me"), if any. The RDP control
+    /// signs in with it without showing its prompt, so while it exists "Use smart card" never asks for the card or PIN.
+    /// </summary>
+    public static bool DeleteWindowsSaved(string host) => DeleteTarget("TERMSRV/" + host.Trim(), CredTypeDomainPassword);
+
     /// <summary>The account used for remote actions on PCs that have no password of their own saved.</summary>
     public static StoredCredential? ReadDefault() => ReadTarget(DefaultTarget);
 
     public static void WriteDefault(StoredCredential credential) => WriteTarget(DefaultTarget, credential);
 
     public static bool DeleteDefault() => DeleteTarget(DefaultTarget);
+
+    // Credential profiles are keyed by id, so renaming a profile never moves its password.
+    public static string ProfileTarget(Guid profileId) => $"RdpHub/profile/{profileId:N}";
+
+    public static StoredCredential? ReadProfile(Guid profileId) => ReadTarget(ProfileTarget(profileId));
+
+    public static void WriteProfile(Guid profileId, StoredCredential credential) => WriteTarget(ProfileTarget(profileId), credential);
+
+    public static bool DeleteProfile(Guid profileId) => DeleteTarget(ProfileTarget(profileId));
 
     // The access token AI agents present to RDP Hub's agent (MCP) server.
     private const string AgentTokenTarget = "RdpHub/agent-token";
@@ -93,9 +127,9 @@ public static class CredentialStore
         }
     }
 
-    private static bool DeleteTarget(string target)
+    private static bool DeleteTarget(string target, int type = CredTypeGeneric)
     {
-        if (CredDelete(target, CredTypeGeneric, 0))
+        if (CredDelete(target, type, 0))
         {
             return true;
         }

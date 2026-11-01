@@ -54,6 +54,7 @@ public static class Glyph
     public const string Back = "";
     public const string Forward = "";
     public const string Remote ="";
+    public const string Key = "";
 }
 
 /// <summary>Fonts and drawing helpers shared by the custom-painted controls.</summary>

@@ -449,6 +449,12 @@ public sealed class RunCommandWindow : ToolWindow
                 {
                     lookup = new StoredCredentialLookup(_runAs, $"as {_runAs.UserName}");
                 }
+                if (lookup.Refused)
+                {
+                    Interlocked.Increment(ref failed);
+                    AppendResult(target, new CommandResult(CommandOutcome.CouldNotConnect, "Not run.", TimeSpan.Zero), lookup.Note);
+                    return;
+                }
                 var result = await RemotePowerShellRunner(target.Host, lookup, script, cancellation.Token);
                 if (result.Outcome != CommandOutcome.Succeeded) Interlocked.Increment(ref failed);
                 AppendResult(target, result, lookup.Note);
@@ -522,4 +528,5 @@ public sealed class RunCommandWindow : ToolWindow
 
 /// <summary>Credentials to use for a PC, plus a note when falling back to the Windows sign-in.</summary>
 /// <param name="IsPcOwn">The PC's own saved account (not the default admin account or the Windows sign-in); "Run as" never overrides it.</param>
-public sealed record StoredCredentialLookup(Platform.StoredCredential? Credential, string? Note, bool IsPcOwn = false);
+/// <param name="Refused">No account may be used on the PC (one an agent added, with no password of its own): it's skipped unless "Run as" is set.</param>
+public sealed record StoredCredentialLookup(Platform.StoredCredential? Credential, string? Note, bool IsPcOwn = false, bool Refused = false);

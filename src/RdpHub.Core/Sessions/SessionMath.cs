@@ -45,14 +45,16 @@ public static class SessionMath
     };
 
     /// <summary>A minimal .rdp file for opening a connection in the standalone mstsc.exe window.</summary>
-    public static string BuildRdpFile(Connection connection)
+    /// <param name="smartCard">The PC signs in with a smart card only profile.</param>
+    public static string BuildRdpFile(Connection connection, bool smartCard = false)
     {
+        // Signing in at the PC wins: its own sign-in screen takes the card, so mstsc asks for nothing.
+        smartCard &= !connection.SignInAtPc;
         // A line break in the address would add settings of its own to the file; refuse anything that isn't a plain host.
         if (!Remote.RemoteTarget.IsSafeHost(connection.Host))
         {
             throw new InvalidOperationException($"“{connection.Host}” isn't a valid PC name or address.");
         }
-        var smartCard = connection.SignIn == SignInMethod.SmartCard;
         var lines = new List<string>
         {
             $"full address:s:{connection.Address}",
@@ -68,6 +70,11 @@ public static class SessionMath
         if (connection.RedirectSmartCards)
         {
             lines.Add("redirectsmartcards:i:1");
+        }
+        // Without NLA mstsc asks for nothing up front and shows the PC's own sign-in screen.
+        if (connection.SignInAtPc)
+        {
+            lines.Add("enablecredsspsupport:i:0");
         }
         // With a smart card the certificate decides who signs in; a user name would make mstsc offer a password instead.
         if (!smartCard && !string.IsNullOrWhiteSpace(connection.UserName))

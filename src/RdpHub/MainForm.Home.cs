@@ -11,6 +11,7 @@ public sealed partial class MainForm
 {
     private const string GroupsHeaderKey = "header:groups";
     private const string SettingsKey = "settings";
+    private const string CredentialsKey = "credentials";
 
     private static readonly (SortField Field, string Label)[] SortChoices =
     {
@@ -210,7 +211,12 @@ public sealed partial class MainForm
         {
             _filter = GroupFilter.All;
         }
-        _nav.SetEntries(entries, new[] { new NavEntry(SettingsKey, NavEntryKind.Item, "Settings", Glyph.Settings) }, _filter.Serialize());
+        var footer = new[]
+        {
+            new NavEntry(CredentialsKey, NavEntryKind.Item, "Credentials", Glyph.Key, _data.CredentialProfiles.Count),
+            new NavEntry(SettingsKey, NavEntryKind.Item, "Settings", Glyph.Settings),
+        };
+        _nav.SetEntries(entries, footer, _filter.Serialize());
 
         NavEntry Entry(GroupFilter filter, string text, string glyph, bool acceptsDrop = false) =>
             new(filter.Serialize(), NavEntryKind.Item, text, glyph, Count(filter), acceptsDrop);
@@ -218,13 +224,13 @@ public sealed partial class MainForm
 
     private void OnNavSelected(string key)
     {
-        if (key == SettingsKey)
+        if (key is SettingsKey or CredentialsKey)
         {
-            // Settings is an action, not a page: open it and keep the current filter selected.
+            // Settings and Credentials are actions, not pages: open them and keep the current filter selected.
             BeginInvoke(() =>
             {
                 RefreshGroups();
-                OpenSettings();
+                if (key == SettingsKey) OpenSettings(); else ShowCredentials();
             });
             return;
         }

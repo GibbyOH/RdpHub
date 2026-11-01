@@ -155,6 +155,7 @@ public static class LibraryMerger
                 && !c.IsFavorite
                 && c.LastConnectedAt is null
                 && c.UserName is null
+                && c.CredentialProfileId is null
                 && (discoveredGroupId is null || c.GroupId == discoveredGroupId)
                 && IPAddress.TryParse(c.Host, out var ip)
                 && resolvedSaved.TryGetValue(ip, out var owners)

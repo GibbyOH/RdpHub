@@ -20,12 +20,16 @@ public sealed class PcPickerDialog : DialogBase
     private readonly FluentTextBox _search;
     private readonly CheckedListBox _list;
     private readonly Label _count;
+    private readonly bool _allowNone;
     private List<Connection> _shown = new();
     private bool _filling;
 
-    public PcPickerDialog(IReadOnlyList<Connection> all, IReadOnlyList<Group> groups, IEnumerable<Guid> preselected)
-        : base("Run on which PCs?", "Continue")
+    /// <param name="allowNone">Accept an empty choice (for example to stop every PC using a credential profile).</param>
+    public PcPickerDialog(IReadOnlyList<Connection> all, IReadOnlyList<Group> groups, IEnumerable<Guid> preselected,
+        string title = "Run on which PCs?", string okText = "Continue", bool allowNone = false)
+        : base(title, okText)
     {
+        _allowNone = allowNone;
         _all = all.OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase).ToArray();
         _groups = groups.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         _groupNames = _groups.ToDictionary(g => g.Id, g => g.Name);
@@ -68,7 +72,7 @@ public sealed class PcPickerDialog : DialogBase
     /// <summary>The ticked PCs, in name order.</summary>
     public IReadOnlyList<Connection> Selected => _all.Where(c => _checked.Contains(c.Id)).ToArray();
 
-    protected override string? ValidateInput() => _checked.Count == 0 ? "Tick at least one PC." : null;
+    protected override string? ValidateInput() => _checked.Count == 0 && !_allowNone ? "Tick at least one PC." : null;
 
     private void Fill()
     {

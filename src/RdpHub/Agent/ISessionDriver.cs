@@ -1,4 +1,5 @@
 using RdpHub.Core.Input;
+using RdpHub.Core.Recording;
 using RdpHub.Platform;
 
 namespace RdpHub.Agent;
@@ -32,4 +33,12 @@ public interface ISessionDriver
     Task TypeAsync(string text, CancellationToken cancellationToken);
 
     Task PressAsync(KeyChord chord, CancellationToken cancellationToken);
+
+    bool IsRecording { get; }
+
+    /// <summary>Starts recording the session to a new MP4 in <paramref name="folder"/> and returns its path once the encoder runs.</summary>
+    Task<string> StartRecordingAsync(string folder);
+
+    /// <summary>Stops the recording and waits until its file is finished.</summary>
+    Task<RecordingResult> StopRecordingAsync(string reason);
 }

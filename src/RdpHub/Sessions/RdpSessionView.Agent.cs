@@ -33,19 +33,15 @@ public sealed partial class RdpSessionView : ISessionDriver
         return new SessionScreenshot(png, image, capture.Size);
     }
 
-    public async Task MoveMouseAsync(Point to, CancellationToken cancellationToken)
-    {
-        RdpMouse.Move(InputWindow(), to);
-        await Task.Delay(StepPause, cancellationToken);
-    }
+    public Task MoveMouseAsync(Point to, CancellationToken cancellationToken) => MovePointerAsync(InputWindow(), to, cancellationToken);
 
     public async Task ClickAsync(Point at, MouseButton button, int clicks, CancellationToken cancellationToken)
     {
         var window = InputWindow();
-        RdpMouse.Move(window, at);
-        await Task.Delay(StepPause, cancellationToken);
+        await MovePointerAsync(window, at, cancellationToken);
         for (var i = 0; i < clicks; i++)
         {
+            MarkClick(at);
             if (i == 1 && button == MouseButton.Left)
             {
                 RdpMouse.DoubleClickDown(window, at);
@@ -69,8 +65,8 @@ public sealed partial class RdpSessionView : ISessionDriver
     public async Task DragAsync(Point from, Point to, CancellationToken cancellationToken)
     {
         var window = InputWindow();
-        RdpMouse.Move(window, from);
-        await Task.Delay(StepPause, cancellationToken);
+        await MovePointerAsync(window, from, cancellationToken);
+        MarkClick(from);
         RdpMouse.Down(window, MouseButton.Left, from);
         var last = from;
         try
@@ -80,6 +76,7 @@ public sealed partial class RdpSessionView : ISessionDriver
             {
                 last = new Point(from.X + (to.X - from.X) * step / DragSteps, from.Y + (to.Y - from.Y) * step / DragSteps);
                 RdpMouse.Move(window, last, RdpMouse.Mask(MouseButton.Left));
+                _agentPointer = last;
                 await Task.Delay(StepPause, cancellationToken);
             }
         }
@@ -93,8 +90,7 @@ public sealed partial class RdpSessionView : ISessionDriver
     public async Task ScrollAsync(Point at, int notches, CancellationToken cancellationToken)
     {
         var window = InputWindow();
-        RdpMouse.Move(window, at);
-        await Task.Delay(StepPause, cancellationToken);
+        await MovePointerAsync(window, at, cancellationToken);
         RdpMouse.Wheel(window, at, notches);
         await Task.Delay(ClickPause, cancellationToken);
     }
@@ -118,6 +114,8 @@ public sealed partial class RdpSessionView : ISessionDriver
         AgentSessionId = Guid.NewGuid();
         ScreenshotDesktopSize = null;
         _agentKeysPrimed = false;
+        _agentPointer = null;
+        _agentClick = null;
     }
 
     private async Task SendAsync(IReadOnlyList<IReadOnlyList<KeyStroke>> batches, CancellationToken cancellationToken)
