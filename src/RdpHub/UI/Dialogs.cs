@@ -74,7 +74,8 @@ public sealed class ConnectionEditorDialog : DialogBase
 
     private CredentialProfile? ChosenProfile => _profile.SelectedIndex > 0 ? _profiles[_profile.SelectedIndex - 1] : null;
 
-    private static string Describe(CredentialProfile profile) => profile switch
+    /// <summary>A profile as listed in account pickers: its name, user name and whether it uses a smart card.</summary>
+    internal static string Describe(CredentialProfile profile) => profile switch
     {
         { SmartCardOnly: true, UserName.Length: 0 } => $"{profile.Name} (smart card)",
         { SmartCardOnly: true } => $"{profile.Name} ({profile.UserName}, smart card)",
@@ -146,28 +147,19 @@ public sealed class ConnectionEditorDialog : DialogBase
     }
 }
 
-/// <summary>Asks for the user name and password for one connection.</summary>
+/// <summary>Asks for an account for remote actions on a PC, or for "Run as" and the default admin account.</summary>
 public sealed class CredentialDialog : DialogBase
 {
-    /// <summary>The dialog result when the user clicked "Use smart card" instead of entering a password.</summary>
-    public const DialogResult SmartCardChosen = DialogResult.Retry;
-
     private readonly FluentTextBox _user;
     private readonly FluentTextBox _password;
     private readonly FluentCheckBox? _remember;
     private readonly FluentCheckBox? _useAsDefault;
 
     /// <param name="rememberText">Wording for the "Remember" checkbox (for a PC that signs in with a credential profile).</param>
-    /// <param name="offerSmartCard">Adds a "Use smart card" button, which closes the dialog with <see cref="SmartCardChosen"/>.</param>
-    public CredentialDialog(Connection connection, string? userName, string? problem, bool offerDefault = false, string? rememberText = null,
-        bool offerSmartCard = false)
+    public CredentialDialog(Connection connection, string? userName, string? problem, bool offerDefault = false, string? rememberText = null)
         : this($"Sign in to {connection.Title}", userName, problem ?? $"Enter your credentials for {connection.Address}.", "Connect",
             offerRemember: true, offerDefault: offerDefault, rememberText: rememberText)
     {
-        if (offerSmartCard)
-        {
-            AddFooterButton("Use smart card", SmartCardChosen);
-        }
     }
 
     public CredentialDialog(string title, string? userName, string note, string okText, bool offerRemember, bool offerDefault,

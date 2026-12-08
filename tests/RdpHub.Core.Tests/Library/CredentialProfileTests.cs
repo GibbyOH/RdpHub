@@ -221,4 +221,33 @@ public sealed class CredentialProfileTests
         Assert.Null(CredentialProfileRules.Validate("DOMAIN ADMIN", @"AD\pat.admin", true, Sample().CredentialProfiles, DomainAdmin.Id));
         Assert.NotNull(CredentialProfileRules.Validate("Lab local admin", "x", true, Sample().CredentialProfiles, DomainAdmin.Id));
     }
+
+    [Fact]
+    public void NameFor_UsesTheUserNameAndNumbersItWhenTaken()
+    {
+        var profiles = Sample().CredentialProfiles.Append(CredentialProfile.Create(@"AD\web", @"AD\web")).ToArray();
+
+        Assert.Equal(@"AD\sql", CredentialProfileRules.NameFor(@" AD\sql ", profiles));
+        Assert.Equal(@"ad\WEB (2)", CredentialProfileRules.NameFor(@"ad\WEB", profiles));
+        Assert.Equal(@"AD\web (3)", CredentialProfileRules.NameFor(@"AD\web", profiles.Append(CredentialProfile.Create(@"AD\web (2)", "x")).ToArray()));
+    }
+
+    [Fact]
+    public void NameFor_StaysValidForAVeryLongUserName()
+    {
+        var name = CredentialProfileRules.NameFor(new string('u', CredentialProfileRules.MaxUserNameLength), Array.Empty<CredentialProfile>());
+
+        Assert.Null(CredentialProfileRules.Validate(name, "user", hasPassword: true, Array.Empty<CredentialProfile>(), originalId: null));
+    }
+
+    [Fact]
+    public void FindAccount_MatchesAPasswordProfileByUserNameIgnoringCase()
+    {
+        var card = new CredentialProfile(Guid.NewGuid(), "YubiKey", @"AD\card.user") { SmartCardOnly = true };
+        var profiles = Sample().CredentialProfiles.Append(card).ToArray();
+
+        Assert.Equal(DomainAdmin, CredentialProfileRules.FindAccount(@" ad\PAT.ADMIN ", profiles));
+        Assert.Null(CredentialProfileRules.FindAccount(@"AD\card.user", profiles));
+        Assert.Null(CredentialProfileRules.FindAccount(@"AD\nobody", profiles));
+    }
 }

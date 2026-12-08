@@ -27,6 +27,7 @@ public sealed partial class MainForm
         var menu = FluentMenu.Create();
         var connect = FluentMenu.Item("Connect", Glyph.Play, (_, _) => ConnectSelected(), "Enter");
         connect.Font = Ui.BodyStrong;
+        var connectAs = FluentMenu.Item("Connect as…", Glyph.People, (_, _) => ConnectSelected(chooseAccount: true));
         var external = FluentMenu.Item("Open in a separate window", Glyph.FullScreen, (_, _) => OpenExternally());
         var edit = FluentMenu.Item("Edit…", Glyph.Edit, (_, _) => EditSelected(), "F2");
         var move = FluentMenu.Item("Move to group", Glyph.Folder, (_, _) => { });
@@ -34,7 +35,7 @@ public sealed partial class MainForm
         var forget = FluentMenu.Item("Forget saved password", Glyph.Keyboard, (_, _) => ForgetPasswords());
         var delete = FluentMenu.Item("Delete", Glyph.Delete, (_, _) => DeleteSelected(), "Del");
         var remote = BuildRemoteMenu();
-        menu.Items.AddRange(new ToolStripItem[] { connect, external, remote, new ToolStripSeparator(), edit, move, favorite, forget, new ToolStripSeparator(), delete });
+        menu.Items.AddRange(new ToolStripItem[] { connect, connectAs, external, remote, new ToolStripSeparator(), edit, move, favorite, forget, new ToolStripSeparator(), delete });
         FluentMenu.Style(move.DropDown);
 
         menu.Opening += (_, e) =>

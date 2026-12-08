@@ -31,7 +31,9 @@ A personal remote desktop manager that adds the things Windows App doesn't have:
   - Save named accounts (a profile name, user name and password) once and use them on any number of PCs.
   - Pick a profile when you edit a PC, or click **Use on PCs…** in the Credentials window to tick the PCs that use it.
   - A PC with a profile signs in with it and uses it for remote actions, ahead of a password saved for that PC alone and the default admin account.
-  - Passwords are kept in Windows Credential Manager and never shown again; leave Password empty to keep the saved one. If a sign-in fails, the prompt offers to update the profile.
+  - **Choose the account when you connect.** The sign-in prompt has an **Account** list: your saved accounts, the password saved for that PC (if any), and **Another account…** to type one. A typed account can be saved to your accounts (named after its user name, or updating the saved account with that user name), and **Always sign in to this PC with this account** makes it the PC's account from then on.
+  - **Connect as…** (right-click a PC) shows that prompt even when the PC already has an account, to sign in as someone else this time.
+  - Passwords are kept in Windows Credential Manager and never shown again; leave Password empty to keep the saved one. If a sign-in fails, the prompt opens on the account that failed, and a new password typed there replaces the saved one.
   - Tick **Smart card only** for an account that signs in with a smart card or security key. It saves no password, and the user name is optional. Its PCs go straight to the card prompt when you connect. Remote actions on them use the PC's own saved account or the default admin account.
   - Backups leave out profiles and which PCs use them. A PC an AI agent added never uses a profile until you edit it.
 - **Smart cards and security keys** (PIV cards, YubiKey in PIV mode, other smart cards with a Windows driver, Windows Hello):

@@ -16,15 +16,16 @@ public sealed partial class MainForm
     private static readonly TimeSpan RecordingFinishTimeout = TimeSpan.FromSeconds(5);
     private object _activeKey = HomeKey;
 
-    private void ConnectSelected()
+    /// <param name="chooseAccount">"Connect as…": ask which account to use even when the PC has one saved.</param>
+    private void ConnectSelected(bool chooseAccount = false)
     {
         foreach (var connection in SelectedConnections())
         {
-            ConnectTo(connection);
+            ConnectTo(connection, chooseAccount);
         }
     }
 
-    private void ConnectTo(Connection? stale)
+    private void ConnectTo(Connection? stale, bool chooseAccount = false)
     {
         if (stale is null || Current(stale) is not { } connection)
         {
@@ -44,15 +45,17 @@ public sealed partial class MainForm
         }
 
         // Signing in at the PC sends no account at all. A smart card only profile goes straight to the session's Windows
-        // Security prompt (card and PIN); nothing is saved.
-        var credential = connection.SignInAtPc ? StoredCredential.AtPc
+        // Security prompt (card and PIN); nothing is saved. "Connect as…" always asks, whatever the PC is set to.
+        var credential = chooseAccount ? AskCredential(connection, problem: null)
+            : connection.SignInAtPc ? StoredCredential.AtPc
             : UsesCardProfile(connection) ? StoredCredential.SmartCard
             : ResolveCredential(connection, problem: null);
-        if (credential is null)
+        // The prompt may have set the PC's account, so start from the saved PC rather than the one read before it.
+        if (credential is null || Current(connection) is not { } latest)
         {
             return;
         }
-        StartSession(connection, credential);
+        StartSession(latest, credential);
     }
 
     /// <param name="credential">A user name and password, or a smart card certificate and PIN.</param>
@@ -127,27 +130,23 @@ public sealed partial class MainForm
     }
 
     /// <summary>
-    /// The sign-in prompt: a user name and password, or "Use smart card" for the session's own Windows Security card
-    /// prompt. Null if the user cancelled.
+    /// The sign-in prompt: one of the saved accounts, the PC's own saved password, another account typed in, or "Use smart
+    /// card" for the session's own Windows Security card prompt. Null if the user cancelled.
     /// </summary>
     private StoredCredential? AskCredential(Connection connection, string? problem)
     {
-        var userName = PasswordProfile(connection)?.UserName ?? connection.UserName ?? LastUserName();
-        using var dialog = new CredentialDialog(connection, userName, problem, rememberText: RememberText(connection), offerSmartCard: true);
+        var current = Current(connection) ?? connection;
+        // An agent chose this PC's address, so the saved accounts aren't offered to it until the user has edited it.
+        var reviewed = current.Source != ConnectionSource.AddedByAgent;
+        using var dialog = new SignInDialog(current, reviewed ? _data.CredentialProfiles : Array.Empty<CredentialProfile>(),
+            ActiveProfile(current), OwnCredential(current)?.UserName, current.UserName ?? LastUserName(), problem,
+            canKeepChoice: reviewed, hasPassword: HasProfilePassword);
         var result = dialog.ShowDialog(this);
-        if (result == CredentialDialog.SmartCardChosen)
+        if (result == SignInDialog.SmartCardChosen)
         {
             return StoredCredential.SmartCard;
         }
-        if (result != DialogResult.OK || dialog.Credential is null)
-        {
-            return null;
-        }
-        if (dialog.Remember)
-        {
-            RememberCredential(connection, dialog.Credential);
-        }
-        return dialog.Credential;
+        return result == DialogResult.OK ? ApplySignIn(current, dialog) : null;
     }
 
     private void TryDeleteCredential(string host)

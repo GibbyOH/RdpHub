@@ -40,4 +40,32 @@ public static class CredentialProfileRules
         var clash = existing.FirstOrDefault(p => p.Id != originalId && string.Equals(p.Name, trimmed, StringComparison.OrdinalIgnoreCase));
         return clash is null ? null : $"You already have a profile called “{clash.Name}”.";
     }
+
+    /// <summary>
+    /// The name for an account saved from the sign-in prompt: its user name, numbered ("AD\admin (2)") when a profile
+    /// already has that name. It can be renamed later in the Credentials window.
+    /// </summary>
+    public static string NameFor(string userName, IReadOnlyList<CredentialProfile> existing)
+    {
+        const int suffixRoom = 8;
+        var baseName = userName.Trim();
+        if (baseName.Length > MaxNameLength - suffixRoom)
+        {
+            baseName = baseName[..(MaxNameLength - suffixRoom)];
+        }
+        bool Taken(string name) => existing.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+        var candidate = baseName;
+        for (var n = 2; Taken(candidate); n++)
+        {
+            candidate = $"{baseName} ({n})";
+        }
+        return candidate;
+    }
+
+    /// <summary>
+    /// The password profile that already signs in as this user, so saving the same account again from the sign-in prompt
+    /// updates it instead of adding a copy. Smart card only profiles never match: they have no password to update.
+    /// </summary>
+    public static CredentialProfile? FindAccount(string userName, IReadOnlyList<CredentialProfile> existing) =>
+        existing.FirstOrDefault(p => !p.SmartCardOnly && string.Equals(p.UserName, userName.Trim(), StringComparison.OrdinalIgnoreCase));
 }
