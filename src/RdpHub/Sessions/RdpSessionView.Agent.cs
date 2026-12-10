@@ -5,40 +5,21 @@ using RdpHub.Platform;
 
 namespace RdpHub.Sessions;
 
-/// <summary>The session's side of agent control: screenshots, and keyboard and mouse input sent to the remote desktop.</summary>
-public sealed partial class RdpSessionView : ISessionDriver
+/// <summary>The RDP session's side of agent control: keyboard and mouse input sent to the remote desktop's window.</summary>
+public sealed partial class RdpSessionView
 {
-    // Pauses give the control time to pass each step to the session, so menus open and hovers register like a person's.
-    private static readonly TimeSpan StepPause = TimeSpan.FromMilliseconds(40);
-    private static readonly TimeSpan ClickPause = TimeSpan.FromMilliseconds(60);
-    private const int DragSteps = 12;
-
     private bool _agentKeysPrimed;
 
-    /// <summary>Identifies this signed-in session for agent approvals; a reconnect gets a new one, so it asks again.</summary>
-    public Guid AgentSessionId { get; private set; } = Guid.NewGuid();
+    public override Size DesktopSize => RdpMouse.ClientSize(InputWindow());
 
-    public Size DesktopSize => RdpMouse.ClientSize(InputWindow());
+    protected override Bitmap CaptureDesktop() => WindowCapture.Capture(InputWindow());
 
-    public Size? ScreenshotDesktopSize { get; private set; }
+    protected override void MovePointerNow(Point to) => RdpMouse.Move(InputWindow(), to);
 
-    public SessionScreenshot Screenshot()
+    public override async Task ClickAsync(Point at, MouseButton button, int clicks, CancellationToken cancellationToken)
     {
+        await MovePointerAsync(at, cancellationToken);
         var window = InputWindow();
-        using var capture = WindowCapture.Capture(window);
-        var (width, height) = AgentScreen.ImageSize(capture.Width, capture.Height);
-        var image = new Size(width, height);
-        var png = WindowCapture.ToPng(capture, image);
-        ScreenshotDesktopSize = capture.Size;
-        return new SessionScreenshot(png, image, capture.Size);
-    }
-
-    public Task MoveMouseAsync(Point to, CancellationToken cancellationToken) => MovePointerAsync(InputWindow(), to, cancellationToken);
-
-    public async Task ClickAsync(Point at, MouseButton button, int clicks, CancellationToken cancellationToken)
-    {
-        var window = InputWindow();
-        await MovePointerAsync(window, at, cancellationToken);
         for (var i = 0; i < clicks; i++)
         {
             MarkClick(at);
@@ -62,10 +43,10 @@ public sealed partial class RdpSessionView : ISessionDriver
         }
     }
 
-    public async Task DragAsync(Point from, Point to, CancellationToken cancellationToken)
+    public override async Task DragAsync(Point from, Point to, CancellationToken cancellationToken)
     {
+        await MovePointerAsync(from, cancellationToken);
         var window = InputWindow();
-        await MovePointerAsync(window, from, cancellationToken);
         MarkClick(from);
         RdpMouse.Down(window, MouseButton.Left, from);
         var last = from;
@@ -87,15 +68,14 @@ public sealed partial class RdpSessionView : ISessionDriver
         await Task.Delay(ClickPause, cancellationToken);
     }
 
-    public async Task ScrollAsync(Point at, int notches, CancellationToken cancellationToken)
+    public override async Task ScrollAsync(Point at, int notches, CancellationToken cancellationToken)
     {
-        var window = InputWindow();
-        await MovePointerAsync(window, at, cancellationToken);
-        RdpMouse.Wheel(window, at, notches);
+        await MovePointerAsync(at, cancellationToken);
+        RdpMouse.Wheel(InputWindow(), at, notches);
         await Task.Delay(ClickPause, cancellationToken);
     }
 
-    public async Task TypeAsync(string text, CancellationToken cancellationToken)
+    public override async Task TypeAsync(string text, CancellationToken cancellationToken)
     {
         var (presses, unsupported) = RdpKeyboard.ForText(text);
         if (unsupported.Length > 0)
@@ -105,17 +85,13 @@ public sealed partial class RdpSessionView : ISessionDriver
         await SendAsync(KeyStrokes.Batch(presses), cancellationToken);
     }
 
-    public Task PressAsync(KeyChord chord, CancellationToken cancellationToken) =>
+    public override Task PressAsync(KeyChord chord, CancellationToken cancellationToken) =>
         SendAsync(KeyStrokes.Batch(new[] { RdpKeyboard.ForChord(chord) }), cancellationToken);
 
-    /// <summary>A new sign-in is a new session for agents: earlier approvals and screenshots don't carry over.</summary>
-    private void ResetAgentState()
+    protected override void ResetAgentState()
     {
-        AgentSessionId = Guid.NewGuid();
-        ScreenshotDesktopSize = null;
+        base.ResetAgentState();
         _agentKeysPrimed = false;
-        _agentPointer = null;
-        _agentClick = null;
     }
 
     private async Task SendAsync(IReadOnlyList<IReadOnlyList<KeyStroke>> batches, CancellationToken cancellationToken)

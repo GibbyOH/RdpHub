@@ -12,7 +12,9 @@ public sealed class HotkeyHook : IDisposable
 {
     private const int WhKeyboardLl = 13;
     private const int WmKeyDown = 0x0100;
+    private const int WmKeyUp = 0x0101;
     private const int WmSysKeyDown = 0x0104;
+    private const int WmSysKeyUp = 0x0105;
     private const int VkShift = 0x10;
     private const int VkControl = 0x11;
     private const int VkMenu = 0x12;
@@ -23,6 +25,12 @@ public sealed class HotkeyHook : IDisposable
     private readonly int _processId = Environment.ProcessId;
     private IReadOnlyList<(HotkeyModifiers Modifiers, Keys Key, Action Action)> _bindings = Array.Empty<(HotkeyModifiers, Keys, Action)>();
     private IntPtr _hook;
+
+    /// <summary>
+    /// Offered the Windows keys (press and release) while one of this app's windows is in front; returning true swallows
+    /// the key, so Windows doesn't open Start. A VNC session uses it to send the Windows key to a Mac as Command.
+    /// </summary>
+    public Func<Keys, bool, bool>? WindowsKeyHandler { get; set; }
 
     public HotkeyHook()
     {
@@ -78,6 +86,14 @@ public sealed class HotkeyHook : IDisposable
 
     private IntPtr HookProc(int code, IntPtr message, IntPtr data)
     {
+        if (code >= 0 && WindowsKeyHandler is { } winKeys && IsOurWindowInFront())
+        {
+            var key = (Keys)Marshal.ReadInt32(data);
+            if (key is Keys.LWin or Keys.RWin && HandleWindowsKey(winKeys, key, message == WmKeyDown || message == WmSysKeyDown, message))
+            {
+                return 1;
+            }
+        }
         if (code >= 0 && (message == WmKeyDown || message == WmSysKeyDown) && IsOurWindowInFront())
         {
             var vk = (Keys)Marshal.ReadInt32(data);
@@ -100,6 +116,22 @@ public sealed class HotkeyHook : IDisposable
             }
         }
         return CallNextHookEx(_hook, code, message, data);
+    }
+
+    private static bool HandleWindowsKey(Func<Keys, bool, bool> handler, Keys key, bool down, IntPtr message)
+    {
+        if (!down && message != WmKeyUp && message != WmSysKeyUp)
+        {
+            return false;
+        }
+        try
+        {
+            return handler(key, down);
+        }
+        catch (InvalidOperationException)
+        {
+            return false; // The window is closing; an exception escaping a native callback would end the process.
+        }
     }
 
     private static HotkeyModifiers CurrentModifiers()

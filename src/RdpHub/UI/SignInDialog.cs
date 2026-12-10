@@ -40,6 +40,7 @@ public sealed class SignInDialog : DialogBase
     private readonly FluentCheckBox _save;
     private readonly FluentCheckBox _always;
     private readonly Label _note;
+    private readonly bool _isVnc;
     private string _typedUser;
 
     /// <param name="profiles">The saved accounts offered in the list.</param>
@@ -58,16 +59,22 @@ public sealed class SignInDialog : DialogBase
         _canKeepChoice = canKeepChoice;
         _hasPassword = hasPassword;
         _typedUser = userName ?? "";
+        _isVnc = connection.IsVnc;
 
-        AddNote(problem ?? $"Choose the account to sign in to {connection.Address} with.");
+        AddNote(problem ?? (_isVnc
+            ? $"Sign in to {connection.Address} with an account on that Mac, or leave the user name empty for a VNC password."
+            : $"Choose the account to sign in to {connection.Address} with."));
         _account = AddField("Account", new FluentDropDown());
-        _user = AddField("User name", new FluentTextBox { PlaceholderText = @"DOMAIN\user or user@domain" });
+        _user = AddField("User name", new FluentTextBox { PlaceholderText = _isVnc ? "The Mac's user name (short name)" : @"DOMAIN\user or user@domain" });
         _password = AddField("Password", new FluentTextBox { UseSystemPasswordChar = true });
         _save = AddField("", new FluentCheckBox { Text = "Save to my accounts, so other PCs can use it too", Checked = true });
         _always = AddField("", new FluentCheckBox { Text = "Always sign in to this PC with this account" });
         _note = new Label { AutoSize = true, ForeColor = Ui.P.TextSecondary, Font = Ui.Caption, MaximumSize = new Size(Ui.Scale(this, 440), 0) };
         AddField("", _note);
-        AddFooterButton("Use smart card", SmartCardChosen);
+        if (!_isVnc)
+        {
+            AddFooterButton("Use smart card", SmartCardChosen); // A VNC server has no smart card sign-in.
+        }
 
         var labels = _profiles.Select(ConnectionEditorDialog.Describe).ToList();
         if (pcUserName is not null)
@@ -179,8 +186,11 @@ public sealed class SignInDialog : DialogBase
     {
         switch (Choice)
         {
-            case AccountChoice.Other when UserName.Length == 0:
-                return "Enter a user name.";
+            // A VNC server that only has a VNC password takes no user name; saving an account still needs one.
+            case AccountChoice.Other when UserName.Length == 0 && (!_isVnc || SaveToAccounts):
+                return _isVnc ? "Enter a user name to save the account, or untick “Save to my accounts” for a VNC password." : "Enter a user name.";
+            case AccountChoice.Other when _isVnc && Password.Length == 0:
+                return "Enter the password.";
             case AccountChoice.Other when UserName.Length > CredentialProfileRules.MaxUserNameLength:
                 return $"Keep the user name under {CredentialProfileRules.MaxUserNameLength} characters.";
             case AccountChoice.Other when SaveToAccounts && Password.Length == 0:

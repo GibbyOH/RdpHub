@@ -12,7 +12,7 @@ namespace RdpHub;
 /// <summary>Embedded sessions: opening, switching (tabs, hotkeys, sidebar) and closing.</summary>
 public sealed partial class MainForm
 {
-    private readonly List<RdpSessionView> _sessions = new();
+    private readonly List<SessionView> _sessions = new();
     private static readonly TimeSpan RecordingFinishTimeout = TimeSpan.FromSeconds(5);
     private object _activeKey = HomeKey;
 
@@ -46,7 +46,9 @@ public sealed partial class MainForm
 
         // Signing in at the PC sends no account at all. A smart card only profile goes straight to the session's Windows
         // Security prompt (card and PIN); nothing is saved. "Connect as…" always asks, whatever the PC is set to.
+        // A VNC PC (a Mac) has no smart cards or Windows sign-in screen: just its account, saved or asked for.
         var credential = chooseAccount ? AskCredential(connection, problem: null)
+            : connection.IsVnc ? ResolveCredential(connection, problem: null)
             : connection.SignInAtPc ? StoredCredential.AtPc
             : UsesCardProfile(connection) ? StoredCredential.SmartCard
             : ResolveCredential(connection, problem: null);
@@ -73,10 +75,10 @@ public sealed partial class MainForm
             return;
         }
 
-        RdpSessionView view;
+        SessionView view;
         try
         {
-            view = new RdpSessionView(connection) { Visible = false };
+            view = connection.IsVnc ? new VncSessionView(connection) { Visible = false } : new RdpSessionView(connection) { Visible = false };
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
         {
@@ -138,9 +140,13 @@ public sealed partial class MainForm
         var current = Current(connection) ?? connection;
         // An agent chose this PC's address, so the saved accounts aren't offered to it until the user has edited it.
         var reviewed = current.Source != ConnectionSource.AddedByAgent;
-        using var dialog = new SignInDialog(current, reviewed ? _data.CredentialProfiles : Array.Empty<CredentialProfile>(),
-            ActiveProfile(current), OwnCredential(current)?.UserName, current.UserName ?? LastUserName(), problem,
-            canKeepChoice: reviewed, hasPassword: HasProfilePassword);
+        // A VNC PC can't use a smart card account, so those aren't offered for it.
+        var profiles = !reviewed ? Array.Empty<CredentialProfile>()
+            : current.IsVnc ? _data.CredentialProfiles.Where(p => !p.SmartCardOnly).ToArray()
+            : _data.CredentialProfiles;
+        using var dialog = new SignInDialog(current, profiles,
+            ActiveProfile(current) is { SmartCardOnly: true } && current.IsVnc ? null : ActiveProfile(current), OwnCredential(current)?.UserName,
+            current.UserName ?? (current.IsVnc ? null : LastUserName()), problem, canKeepChoice: reviewed, hasPassword: HasProfilePassword);
         var result = dialog.ShowDialog(this);
         if (result == SignInDialog.SmartCardChosen)
         {
@@ -149,15 +155,15 @@ public sealed partial class MainForm
         return result == DialogResult.OK ? ApplySignIn(current, dialog) : null;
     }
 
-    private void TryDeleteCredential(string host)
+    private void TryDeleteCredential(Connection connection)
     {
         try
         {
-            CredentialStore.Delete(host);
+            CredentialStore.Delete(CredentialKey(connection));
         }
         catch (Win32Exception ex)
         {
-            SetStatus($"Couldn't remove the saved password for {host}: {ex.Message}");
+            SetStatus($"Couldn't remove the saved password for {connection.Host}: {ex.Message}");
         }
     }
 
@@ -173,7 +179,7 @@ public sealed partial class MainForm
     private string? LastUserName() =>
         _data.Connections.Where(c => c.UserName is not null).OrderByDescending(c => c.LastConnectedAt).FirstOrDefault()?.UserName;
 
-    private void OnSessionStateChanged(RdpSessionView view)
+    private void OnSessionStateChanged(SessionView view)
     {
         _tabStrip.SetStatus(view, SessionColor(view));
         if (ReferenceEquals(_activeKey, view) && view.State == SessionState.Connected)
@@ -183,7 +189,7 @@ public sealed partial class MainForm
         RefreshConnections();
     }
 
-    private void OnSessionEnded(RdpSessionView view, SessionEndedEventArgs e)
+    private void OnSessionEnded(SessionView view, SessionEndedEventArgs e)
     {
         if (IsDisposed || Disposing || !IsHandleCreated)
         {
@@ -201,13 +207,14 @@ public sealed partial class MainForm
             // password was used, so nothing is forgotten.
             if (e.IsLogonFailure && !view.UsesSmartCard && !view.SignsInAtPc)
             {
-                var failed = view.SignedInAs;
+                // A VNC session has no Windows account to act with (SignedInAs), but its failed password is still the one to forget.
+                var failed = view.Connection.IsVnc ? view.AttemptedCredential : view.SignedInAs;
                 RemoveSession(view);
                 // A password that failed: forget it if it was this PC's own saved one, and ask again. A profile's password is
                 // shared by other PCs, so it stays; the prompt offers to update it.
                 if (failed is not null && OwnCredential(view.Connection) == failed)
                 {
-                    TryDeleteCredential(view.Connection.Host);
+                    TryDeleteCredential(view.Connection);
                 }
                 var credential = ResolveCredential(view.Connection, $"Sign-in failed: {e.Message}");
                 if (credential is not null && Current(view.Connection) is { } connection)
@@ -226,7 +233,7 @@ public sealed partial class MainForm
         });
     }
 
-    private void CloseSession(RdpSessionView? view)
+    private void CloseSession(SessionView? view)
     {
         if (view is null)
         {
@@ -241,10 +248,10 @@ public sealed partial class MainForm
     }
 
     /// <summary>The window title for a session tab, flagged while it's being recorded so the user always knows.</summary>
-    private static string SessionWindowTitle(RdpSessionView view) =>
+    private static string SessionWindowTitle(SessionView view) =>
         (view.IsRecording ? "● Recording — " : "") + $"{view.Connection.Title} — RDP Hub";
 
-    private void OnRecordingChanged(RdpSessionView view, RecordingChangedEventArgs e)
+    private void OnRecordingChanged(SessionView view, RecordingChangedEventArgs e)
     {
         if (IsDisposed)
         {
@@ -298,7 +305,7 @@ public sealed partial class MainForm
         }
     }
 
-    private void RemoveSession(RdpSessionView view)
+    private void RemoveSession(SessionView view)
     {
         var index = _sessions.IndexOf(view);
         if (index < 0)
@@ -318,7 +325,7 @@ public sealed partial class MainForm
         RefreshConnections();
     }
 
-    private static Color SessionColor(RdpSessionView view) => view.State switch
+    private static Color SessionColor(SessionView view) => view.State switch
     {
         SessionState.Connected => Ui.P.Success,
         SessionState.Connecting => Ui.P.Caution,
@@ -330,8 +337,8 @@ public sealed partial class MainForm
         // The switcher holds references to thumbnails that the capture below may replace.
         HideSidebar();
         // Picture the session we're leaving while it is still on screen, for the switcher.
-        (_activeKey as RdpSessionView)?.CaptureThumbnail();
-        if (_fullScreen && key is not RdpSessionView)
+        (_activeKey as SessionView)?.CaptureThumbnail();
+        if (_fullScreen && key is not SessionView)
         {
             ToggleFullScreen();
         }
@@ -344,7 +351,7 @@ public sealed partial class MainForm
         }
         // Re-install the keyboard hook so it stays ahead of the session's own keyboard capture.
         ReinstallHotkeys();
-        if (key is RdpSessionView view)
+        if (key is SessionView view)
         {
             Text = SessionWindowTitle(view);
             view.FocusSession();
@@ -359,7 +366,7 @@ public sealed partial class MainForm
     private void CycleSession(int step)
     {
         HideSidebar();
-        var current = _activeKey is RdpSessionView view ? _sessions.IndexOf(view) : -1;
+        var current = _activeKey is SessionView view ? _sessions.IndexOf(view) : -1;
         var next = SessionMath.Cycle(_sessions.Count, current, step);
         if (next >= 0)
         {
@@ -379,7 +386,7 @@ public sealed partial class MainForm
             return;
         }
         // Refresh the current session's picture before the switcher covers part of it.
-        (_activeKey as RdpSessionView)?.CaptureThumbnail();
+        (_activeKey as SessionView)?.CaptureThumbnail();
         var entries = new List<SidebarEntry> { new(HomeKey, "Home", $"{_data.Connections.Count} saved PCs", Ui.P.Accent) };
         entries.AddRange(_sessions.Select(s => new SidebarEntry(s, s.Connection.Title, s.Connection.Address, SessionColor(s), s.Thumbnail)));
         _sidebar.ShowOver(_content, entries, _activeKey);
@@ -392,7 +399,7 @@ public sealed partial class MainForm
             return;
         }
         _sidebar.Visible = false;
-        if (_activeKey is RdpSessionView view)
+        if (_activeKey is SessionView view)
         {
             view.FocusSession();
         }
@@ -409,7 +416,7 @@ public sealed partial class MainForm
     /// </summary>
     private void ToggleFullScreen()
     {
-        if (!_fullScreen && _activeKey is not RdpSessionView)
+        if (!_fullScreen && _activeKey is not SessionView)
         {
             return;
         }
@@ -436,11 +443,14 @@ public sealed partial class MainForm
         _tabStrip.Visible = !_fullScreen;
         _statusBar.Visible = !_fullScreen;
         ResumeLayout();
-        (_activeKey as RdpSessionView)?.FocusSession();
+        (_activeKey as SessionView)?.FocusSession();
     }
 
     private void ReinstallHotkeys()
     {
+        // The Windows key goes to a focused VNC session (a Mac reads it as Command) instead of opening Start.
+        _hotkeys.WindowsKeyHandler = (key, down) =>
+            _activeKey is VncSessionView { HasKeyboardFocus: true } vnc && vnc.OnKey(key, 0, false, down);
         try
         {
             _hotkeys.Install();
@@ -453,7 +463,7 @@ public sealed partial class MainForm
 
     private void OpenExternally()
     {
-        foreach (var connection in SelectedConnections())
+        foreach (var connection in WindowsOnly(SelectedConnections(), "Open in a separate window"))
         {
             var file = Path.Combine(Path.GetTempPath(), $"RdpHub-{connection.Id:N}.rdp");
             try

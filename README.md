@@ -13,6 +13,13 @@ A personal remote desktop manager that adds the things Windows App doesn't have:
   | `Ctrl+F2` | next session |
   | `Ctrl+F3` | session sidebar (arrows + Enter, `1`–`9` to jump, `Esc` to close) |
 
+- **Macs and other VNC servers** (Edit a PC → Connection type → VNC). Opens a Mac's built-in Screen Sharing, or any VNC server, in a tab with RDP Hub's own VNC client.
+  - **On the Mac:** turn on System Settings → General → Sharing → Screen Sharing, and allow your account under "Allow access for". If Remote Management is on instead, use its settings. For a domain (Active Directory) account that signs in to the Mac, choose "Only these users", add the account and give it Observe and Control in its options: "All users" didn't let one in. VNC uses port 5900 unless you type another (`mac-mini.local:5901`).
+  - **Signing in:** use an account on the Mac (its user name and password), saved like any other. For a VNC server with only a VNC password, leave the user name empty. A Mac's sign-in sends the password encrypted, but the rest of a VNC session isn't encrypted, so use it on networks you trust (or over a VPN).
+  - **The screen** is scaled to fit the tab. Unlike RDP, the Mac keeps its own resolution.
+  - **Keys:** Ctrl is Control, Alt is Option, and the Windows key is Command (Windows+C copies, Windows+Space opens Spotlight). Text you copy on the Mac lands on this PC's clipboard, and this PC's clipboard text goes to the Mac when you click into the session.
+  - **What works:** online status, the session switcher, full screen (Ctrl+Alt+Break), Wake (if the Mac allows wake for network access) and the agent's session tools (screenshots, keyboard, mouse, recording).
+  - **What doesn't:** Windows-only remote actions (Restart, Run command, Signed-in users, sign out, and the agent's PowerShell tools). RDP Hub never sends Windows accounts to a VNC PC: they're left out of wake relays and the Hyper-V host search.
 - **Network discovery.** Scans this PC's subnet plus extra ranges (192.168.0.0/24 is preset) for machines that answer an RDP handshake. New ones go into a "Discovered" group. Machines already saved under a name are recognized by IP, so you don't get duplicates.
 
 - **Windows 11 look.** Light and dark themes follow your Windows setting (or pick one in Settings), with your accent colour, a navigation pane, card/list/details views, and Fluent menus and dialogs.

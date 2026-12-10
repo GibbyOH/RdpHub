@@ -5,11 +5,11 @@ using RdpHub.Platform;
 namespace RdpHub.Sessions;
 
 /// <summary>Recording a session to video, with the agent's pointer drawn in (its posted moves never show the real cursor).</summary>
-public sealed partial class RdpSessionView
+public abstract partial class SessionView
 {
     private static readonly TimeSpan RecordingStartTimeout = TimeSpan.FromSeconds(10);
     private readonly Stopwatch _sinceClick = new();
-    private Point? _agentPointer;
+    private protected Point? _agentPointer;
     private Point? _agentClick;
     private SessionRecorder? _recorder;
 
@@ -72,35 +72,35 @@ public sealed partial class RdpSessionView
     /// Ends any recording without waiting (its file still finishes in the background). The session counts as not
     /// recording straight away, so a new recording can start while the old file is still being finished.
     /// </summary>
-    private void EndRecording(string reason)
+    protected void EndRecording(string reason)
     {
         _recorder?.Stop(reason);
         _recorder = null;
     }
 
     /// <summary>Moves the agent's pointer; while recording it glides there, so the video shows the movement.</summary>
-    private async Task MovePointerAsync(IntPtr window, Point to, CancellationToken cancellationToken)
+    protected async Task MovePointerAsync(Point to, CancellationToken cancellationToken)
     {
         if (IsRecording)
         {
-            var desktop = RdpMouse.ClientSize(window);
+            var desktop = DesktopSize;
             var from = _agentPointer ?? new Point(desktop.Width / 2, desktop.Height / 2); // First move: come in from the middle.
             var steps = Math.Max(1, (int)(RecordingMath.GlideLength / StepPause));
             for (var step = 1; step < steps && from != to; step++)
             {
                 var point = RecordingMath.Glide(from, to, (double)step / steps);
-                RdpMouse.Move(window, point);
+                MovePointerNow(point);
                 _agentPointer = point;
                 await Task.Delay(StepPause, cancellationToken);
             }
         }
-        RdpMouse.Move(window, to);
+        MovePointerNow(to);
         _agentPointer = to;
         await Task.Delay(StepPause, cancellationToken);
     }
 
     /// <summary>Remembers a click for the recording's click mark.</summary>
-    private void MarkClick(Point at)
+    protected void MarkClick(Point at)
     {
         _agentClick = at;
         _sinceClick.Restart();
@@ -111,13 +111,13 @@ public sealed partial class RdpSessionView
     /// <summary>The desktop as it is now, or null when it can't be pictured (hidden tab, minimized, not signed in).</summary>
     private Bitmap? CaptureForRecording()
     {
-        if (_disposed || !Visible || State != SessionState.Connected || FindForm()?.WindowState == FormWindowState.Minimized)
+        if (IsClosed || !Visible || State != SessionState.Connected || FindForm()?.WindowState == FormWindowState.Minimized)
         {
             return null;
         }
         try
         {
-            return WindowCapture.Capture(InputWindow());
+            return CaptureDesktop();
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or System.Runtime.InteropServices.ExternalException
             or OutOfMemoryException) // GDI+ reports a bad crop as "out of memory".

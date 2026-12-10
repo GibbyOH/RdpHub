@@ -70,7 +70,7 @@ public sealed partial class MainForm : ICredentialProfileHost
                 }
                 return;
             }
-            CredentialStore.Write(connection.Host, credential);
+            CredentialStore.Write(CredentialKey(connection), credential);
         }
         catch (Win32Exception ex)
         {
@@ -109,7 +109,7 @@ public sealed partial class MainForm : ICredentialProfileHost
                     break;
                 case AccountChoice.PcPassword:
                     credential = typed is null ? OwnCredential(connection) : new StoredCredential(dialog.UserName, typed);
-                    if (typed is not null) CredentialStore.Write(connection.Host, credential!);
+                    if (typed is not null) CredentialStore.Write(CredentialKey(connection), credential!);
                     break;
                 default:
                     credential = new StoredCredential(dialog.UserName, dialog.Password);

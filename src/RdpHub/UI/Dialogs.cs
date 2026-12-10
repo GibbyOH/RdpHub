@@ -9,6 +9,7 @@ namespace RdpHub.UI;
 public sealed class ConnectionEditorDialog : DialogBase
 {
     private readonly Connection _original;
+    private readonly FluentDropDown _protocol;
     private readonly FluentTextBox _name;
     private readonly FluentTextBox _host;
     private readonly FluentTextBox _user;
@@ -21,6 +22,7 @@ public sealed class ConnectionEditorDialog : DialogBase
     private readonly IReadOnlyList<CredentialProfile> _profiles;
     private readonly FluentCheckBox _redirectCards;
     private readonly FluentCheckBox _signInAtPc;
+    private readonly FluentCheckBox _uncompressed;
     private readonly Label _signInNote;
     private readonly IReadOnlyList<Group> _groups;
 
@@ -33,6 +35,9 @@ public sealed class ConnectionEditorDialog : DialogBase
         _original = connection;
         _profiles = profiles.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         _groups = groups.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        _protocol = AddField("Connection type", new FluentDropDown());
+        _protocol.SetItems(new[] { "Windows Remote Desktop (RDP)", "VNC: a Mac's Screen Sharing, or another VNC server" },
+            connection.IsVnc ? 1 : 0);
         _host = AddField("PC name or IP address", new FluentTextBox { Text = connection.Address, PlaceholderText = "server01.contoso.com or 192.168.0.20:3390" });
         _name = AddField("Display name", new FluentTextBox { Text = connection.DisplayName, PlaceholderText = "Optional" });
         _profile = AddField("Credential profile", new FluentDropDown());
@@ -49,10 +54,22 @@ public sealed class ConnectionEditorDialog : DialogBase
             Text = "Sign in on the PC's own sign-in screen",
             Checked = connection.SignInAtPc,
         });
+        _uncompressed = AddField("", new FluentCheckBox
+        {
+            Text = "Send the screen uncompressed (wired gigabit network only)",
+            Checked = connection.VncUncompressed,
+        });
         _signInNote = new Label { AutoSize = true, ForeColor = Ui.P.TextSecondary, Font = Ui.Caption, MaximumSize = new Size(Ui.Scale(this, 440), 0) };
         AddField("", _signInNote);
         _profile.SelectedIndexChanged += (_, _) => UpdateSignInNote();
         _signInAtPc.CheckedChanged += (_, _) => UpdateSignInNote();
+        _uncompressed.CheckedChanged += (_, _) => UpdateSignInNote();
+        _protocol.SelectedIndexChanged += (_, _) =>
+        {
+            // An account chosen for the other kind of connection (say a Windows one) isn't carried over to this one.
+            _profile.SelectedIndex = 0;
+            UpdateForProtocol();
+        };
         UpdateSignInNote();
         _group = AddField("Group", new FluentDropDown());
         _mac = AddField("MAC address (for Wake-on-LAN)", new FluentTextBox { Text = connection.MacAddress ?? "", PlaceholderText = "Optional; learned automatically, e.g. 00-15-5D-01-02-03" });
@@ -67,7 +84,21 @@ public sealed class ConnectionEditorDialog : DialogBase
 
         var index = _groups.ToList().FindIndex(g => g.Id == connection.GroupId);
         _group.SetItems(_groups.Select(g => g.Name).Prepend("Ungrouped"), index + 1);
+        UpdateForProtocol();
         ActiveControl = _host;
+    }
+
+    private ConnectionProtocol ChosenProtocol => _protocol.SelectedIndex == 1 ? ConnectionProtocol.Vnc : ConnectionProtocol.Rdp;
+
+    /// <summary>A VNC PC has no smart cards, Windows sign-in screen or Hyper-V host; those options are greyed out for it.</summary>
+    private void UpdateForProtocol()
+    {
+        var vnc = ChosenProtocol == ConnectionProtocol.Vnc;
+        _host.PlaceholderText = vnc ? "mac-mini.local or 192.168.0.30 (port 5900 unless given)" : "server01.contoso.com or 192.168.0.20:3390";
+        _user.PlaceholderText = vnc ? "Optional: the Mac's user name" : @"Optional, e.g. AD\admin";
+        _redirectCards.Enabled = _signInAtPc.Enabled = _hyperVHost.Enabled = !vnc;
+        _uncompressed.Enabled = vnc;
+        UpdateSignInNote();
     }
 
     public Connection Result { get; private set; } = new();
@@ -87,6 +118,16 @@ public sealed class ConnectionEditorDialog : DialogBase
     {
         var profile = ChosenProfile;
         _user.Enabled = profile is null;
+        if (ChosenProtocol == ConnectionProtocol.Vnc)
+        {
+            _signInNote.Text = "Connects with RDP Hub's VNC client. On a Mac, turn on Screen Sharing (System Settings → General → Sharing) " +
+                "and sign in with an account on the Mac. Remote actions (Restart, Run command) work only on Windows PCs; Wake works " +
+                "when the Mac allows wake for network access." +
+                (_uncompressed.Checked
+                    ? " Uncompressed: a Mac answers sooner, but full-screen changes use up to about 100 MB/s, so use it only on a wired gigabit network."
+                    : "");
+            return;
+        }
         if (_signInAtPc.Checked)
         {
             _signInNote.Text = "Connects without Network Level Authentication and shows the PC's Windows sign-in screen, where you sign " +
@@ -122,23 +163,27 @@ public sealed class ConnectionEditorDialog : DialogBase
             return "That MAC address doesn't look right. Use six pairs of hex digits, like 00-15-5D-01-02-03.";
         }
 
-        var (host, port) = HostParsing.SplitHostPort(address);
+        var protocol = ChosenProtocol;
+        var (host, port) = HostParsing.SplitHostPort(address, Connection.DefaultPortFor(protocol));
         if (!Core.Remote.RemoteTarget.IsSafeHost(host))
         {
             return "Use only letters, digits, dots, hyphens and underscores in the PC name (or an IP address).";
         }
+        var vnc = protocol == ConnectionProtocol.Vnc;
         Result = _original with
         {
             Host = host,
             Port = port,
+            Protocol = protocol,
             DisplayName = _name.Text.Trim(),
             UserName = string.IsNullOrWhiteSpace(_user.Text) ? null : _user.Text.Trim(),
             GroupId = _group.SelectedIndex > 0 ? _groups[_group.SelectedIndex - 1].Id : null,
             IsFavorite = _favorite.Checked,
             MacAddress = mac.Length == 0 ? null : Core.Remote.MacAddress.Normalize(mac),
-            HyperVHost = _hyperVHost.SelectedIndex > 0 ? _hostChoices[_hyperVHost.SelectedIndex - 1] : null,
-            RedirectSmartCards = _redirectCards.Checked,
-            SignInAtPc = _signInAtPc.Checked,
+            HyperVHost = !vnc && _hyperVHost.SelectedIndex > 0 ? _hostChoices[_hyperVHost.SelectedIndex - 1] : null,
+            RedirectSmartCards = !vnc && _redirectCards.Checked,
+            SignInAtPc = !vnc && _signInAtPc.Checked,
+            VncUncompressed = vnc && _uncompressed.Checked,
             CredentialProfileId = ChosenProfile?.Id,
             // Saving it here means the user has checked it: agents no longer get the extra safeguards for it.
             Source = _original.Source == ConnectionSource.AddedByAgent ? ConnectionSource.Manual : _original.Source,

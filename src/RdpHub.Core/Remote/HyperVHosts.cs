@@ -34,7 +34,7 @@ public static class HyperVHosts
         var group = Group(data, settings);
         var pool = group is null
             ? settings.HyperVHosts
-            : data.Connections.Where(c => c.GroupId == group.Id).Select(c => c.Host).ToArray();
+            : data.Connections.Where(c => c.GroupId == group.Id && !c.IsVnc).Select(c => c.Host).ToArray(); // A Mac never runs Hyper-V.
         var pinned = connection?.HyperVHost;
         return (string.IsNullOrWhiteSpace(pinned) ? pool : pool.Prepend(pinned))
             .Where(h => !string.IsNullOrWhiteSpace(h))

@@ -11,9 +11,9 @@ public sealed record KeyChord(IReadOnlyList<int> VirtualKeys)
     private static readonly Dictionary<string, int> Modifiers = new(StringComparer.OrdinalIgnoreCase)
     {
         ["ctrl"] = 0x11, ["control"] = 0x11,
-        ["alt"] = 0x12,
+        ["alt"] = 0x12, ["option"] = 0x12,
         ["shift"] = 0x10,
-        ["win"] = 0x5B, ["windows"] = 0x5B, ["meta"] = 0x5B,
+        ["win"] = 0x5B, ["windows"] = 0x5B, ["meta"] = 0x5B, ["cmd"] = 0x5B, ["command"] = 0x5B, // A Mac reads the Windows key as Command.
     };
 
     private static readonly Dictionary<string, int> Named = new(StringComparer.OrdinalIgnoreCase)

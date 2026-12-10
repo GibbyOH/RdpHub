@@ -122,7 +122,7 @@ public static class LibraryBackup
 
     /// <summary>
     /// Keeps only PCs with a safe address (<see cref="RemoteTarget.IsSafeHost"/>), a real port and a unique id;
-    /// clears invalid MAC addresses and Hyper-V hosts; moves PCs whose group isn't in the file to Ungrouped; drops
+    /// clears invalid MAC addresses and Hyper-V hosts; treats an unknown protocol as RDP; moves PCs whose group isn't in the file to Ungrouped; drops
     /// nameless and duplicate groups.
     /// </summary>
     private static HubData Tidy(HubData data, out int skipped)
@@ -144,6 +144,7 @@ public static class LibraryBackup
                 GroupId = c.GroupId is { } id && groupIds.Contains(id) ? id : null,
                 MacAddress = MacAddress.Normalize(c.MacAddress),
                 HyperVHost = c.HyperVHost is { } hv && RemoteTarget.IsSafeHost(hv.Trim()) ? hv.Trim() : null,
+                Protocol = Enum.IsDefined(c.Protocol) ? c.Protocol : ConnectionProtocol.Rdp,
             });
         }
         skipped = data.Connections.Count - connections.Count;

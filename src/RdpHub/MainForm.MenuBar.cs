@@ -10,7 +10,7 @@ public sealed partial class MainForm
     private MenuBar _menuBar = null!;
 
     /// <summary>The session tab in front, or null on Home.</summary>
-    private RdpSessionView? ActiveSession => _activeKey as RdpSessionView;
+    private SessionView? ActiveSession => _activeKey as SessionView;
 
     private MenuBar BuildMenuBar()
     {
@@ -71,7 +71,8 @@ public sealed partial class MainForm
         {
             var view = ActiveSession;
             var connected = view?.State == SessionState.Connected;
-            ctrlAltDel.Enabled = signOut.Enabled = connected;
+            ctrlAltDel.Enabled = connected;
+            signOut.Enabled = connected && view?.Connection.IsVnc != true; // A VNC session has no Windows session to end.
             reconnect.Enabled = fullScreen.Enabled = view is not null;
             disconnect.Enabled = view is not null && view.State != SessionState.Disconnected;
             previous.Enabled = next.Enabled = list.Enabled = _sessions.Count > 0;

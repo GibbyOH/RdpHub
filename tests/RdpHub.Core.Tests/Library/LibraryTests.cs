@@ -206,6 +206,23 @@ public sealed class JsonFileStoreTests
     }
 
     [Fact]
+    public void VncUncompressed_RoundTrips_AndOlderSavedPcsLoadWithItOff()
+    {
+        using var dir = new TempDirectory();
+        var store = new JsonFileStore<HubData>(Path.Combine(dir.Path, "library.json"), () => HubData.Empty);
+        store.Save(HubData.Empty.WithConnection(new Connection
+        {
+            Host = "192.168.79.1", Port = Connection.DefaultVncPort, Protocol = ConnectionProtocol.Vnc, VncUncompressed = true,
+        }));
+
+        Assert.True(Assert.Single(store.Load().Connections).VncUncompressed);
+
+        var old = dir.Write("old.json", "{ \"groups\": [], \"connections\": [ { \"id\": \"5d1e7a3c-0000-4000-8000-000000000002\", " +
+            "\"host\": \"mac\", \"port\": 5900, \"protocol\": \"Vnc\" } ] }");
+        Assert.False(Assert.Single(new JsonFileStore<HubData>(old, () => HubData.Empty).Load().Connections).VncUncompressed);
+    }
+
+    [Fact]
     public void Load_MissingFile_ReturnsDefault()
     {
         var store = new JsonFileStore<AppSettings>(@"Z:\missing\settings.json", () => new AppSettings());

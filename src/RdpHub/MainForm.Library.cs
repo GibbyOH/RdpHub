@@ -18,7 +18,7 @@ public sealed partial class MainForm
 
     /// <summary>What actions apply to: the open session's PC when a session tab is in front, otherwise the selection on Home.</summary>
     private IReadOnlyList<Connection> SelectedConnections() =>
-        _activeKey is RdpHub.Sessions.RdpSessionView view ? new[] { Current(view.Connection) ?? view.Connection } : _view.SelectedConnections;
+        _activeKey is RdpHub.Sessions.SessionView view ? new[] { Current(view.Connection) ?? view.Connection } : _view.SelectedConnections;
 
     private Connection? Current(Connection stale) => _data.Connections.FirstOrDefault(c => c.Id == stale.Id);
 
@@ -150,7 +150,7 @@ public sealed partial class MainForm
         {
             // Both RDP Hub's own copy and the one Windows' Remote Desktop Connection saved: the control would still sign in
             // with Windows' one, without asking.
-            removed = SelectedConnections().Sum(c => (CredentialStore.Delete(c.Host) ? 1 : 0) + (CredentialStore.DeleteWindowsSaved(c.Host) ? 1 : 0));
+            removed = SelectedConnections().Sum(c => (CredentialStore.Delete(CredentialKey(c)) ? 1 : 0) + (CredentialStore.DeleteWindowsSaved(c.Host) ? 1 : 0));
         }
         catch (System.ComponentModel.Win32Exception ex)
         {

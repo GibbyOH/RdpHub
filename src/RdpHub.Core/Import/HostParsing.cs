@@ -4,8 +4,8 @@ namespace RdpHub.Core.Import;
 
 public static class HostParsing
 {
-    /// <summary>Splits "server:3390" into host and port; a bare host gets the RDP default port.</summary>
-    public static (string Host, int Port) SplitHostPort(string value)
+    /// <summary>Splits "server:3390" into host and port; a bare host gets <paramref name="defaultPort"/> (RDP's 3389 unless given).</summary>
+    public static (string Host, int Port) SplitHostPort(string value, int defaultPort = Connection.DefaultPort)
     {
         var text = value.Trim();
         var colon = text.LastIndexOf(':');
@@ -15,7 +15,7 @@ public static class HostParsing
         {
             return (text[..colon], port);
         }
-        return (text, Connection.DefaultPort);
+        return (text, defaultPort);
     }
 
     /// <summary>Lower-case host for comparisons.</summary>

@@ -25,7 +25,9 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
         "Name PCs by their display name or address. Actions that change things may need the user's approval in RDP Hub, " +
         "and some may be turned off; if a tool says so, tell the user rather than retrying. " +
         "Commands run as the PC's saved account or the user's default admin account. " +
-        "To work inside an open session, call screenshot_session first and give click, drag and scroll points in that screenshot's pixels.";
+        "To work inside an open session, call screenshot_session first and give click, drag and scroll points in that screenshot's pixels. " +
+        "PCs listed with protocol \"vnc\" (for example Macs) only support sessions and wake: remote actions such as run_powershell, " +
+        "restart and sign-out work on Windows PCs only. In a Mac session, \"cmd\" in press_keys is the Command key.";
 
     private const int MaxParallel = 6;
     private const int MaxOutputChars = 20_000;
@@ -85,6 +87,7 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
             id = c.Id,
             name = c.Title,
             address = c.Address,
+            protocol = c.IsVnc ? "vnc" : "rdp",
             group = data.FindGroup(c.GroupId)?.Name,
             online = status.TryGetValue(c.Id, out var s) ? s.IsOnline : (bool?)null,
             responseMs = status.TryGetValue(c.Id, out var r) ? r.LatencyMs : null,
@@ -100,7 +103,7 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
     [McpServerTool(Name = "list_signed_in_users", ReadOnly = true), Description("Lists the users signed in to a PC (active and disconnected sessions), with their session ids.")]
     public async Task<string> ListSignedInUsers([Description("PC name or address.")] string pc)
     {
-        var target = Find(pc);
+        var target = WindowsOnly(Find(pc));
         await Authorize(AgentCapability.ViewSignedInUsers, $"List signed-in users on {Label(target)}", null, target);
         var sessions = await host.ListSessionsAsync(target);
         return Serialize(sessions.Where(s => s.IsUserSession)
@@ -117,11 +120,11 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
             .Concat(host.Scripts.Select(s => new { name = s.Name, builtIn = false, script = (string?)null })));
     }
 
-    [McpServerTool(Name = "list_open_sessions", ReadOnly = true, Idempotent = true), Description("Lists the Remote Desktop sessions open in RDP Hub's tabs.")]
+    [McpServerTool(Name = "list_open_sessions", ReadOnly = true, Idempotent = true), Description("Lists the sessions (Remote Desktop and VNC) open in RDP Hub's tabs.")]
     public async Task<string> ListOpenSessions()
     {
         await Authorize(AgentCapability.ViewPcs, "List open sessions");
-        return Serialize(host.OpenSessions.Select(c => new { name = c.Title, address = c.Address }));
+        return Serialize(host.OpenSessions.Select(c => new { name = c.Title, address = c.Address, protocol = c.IsVnc ? "vnc" : "rdp" }));
     }
 
     // ---- Sessions ---------------------------------------------------------------------------------------------
@@ -145,7 +148,7 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
     {
         if (string.IsNullOrWhiteSpace(script)) throw new McpException("The script is empty.");
         if (script.Length > MaxScriptChars) throw new McpException($"The script is too long (over {MaxScriptChars} characters).");
-        var targets = FindAll(pcs);
+        var targets = WindowsOnly(FindAll(pcs));
         await Authorize(AgentCapability.RunPowerShell, $"Run PowerShell on {Names(targets)}", script, targets);
         return await RunOnAll(targets, script);
     }
@@ -158,7 +161,7 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
     {
         var snippet = RemoteScript.BuiltIn.Concat(host.Scripts).FirstOrDefault(s => string.Equals(s.Name, scriptName.Trim(), StringComparison.OrdinalIgnoreCase))
             ?? throw new McpException($"There's no script called “{scriptName}”. Call list_scripts to see them.");
-        var targets = FindAll(pcs);
+        var targets = WindowsOnly(FindAll(pcs));
         await Authorize(AgentCapability.RunSavedScripts, $"Run “{snippet.Name}” on {Names(targets)}", snippet.Script, targets);
         return await RunOnAll(targets, snippet.Script);
     }
@@ -184,7 +187,7 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
     [McpServerTool(Name = "cancel_restart_or_shutdown", OpenWorld = true), Description("Cancels a pending restart or shutdown on one or more PCs.")]
     public async Task<string> CancelRestartOrShutdown([Description("PC names or addresses.")] string[] pcs)
     {
-        var targets = FindAll(pcs);
+        var targets = WindowsOnly(FindAll(pcs));
         await Authorize(AgentCapability.RestartAndShutDown, $"Cancel any pending restart or shutdown on {Names(targets)}", null, targets);
         var lines = new List<string>();
         foreach (var target in targets)
@@ -200,7 +203,7 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
      Description("Signs a user out of a PC (their apps close). Get the session id from list_signed_in_users.")]
     public async Task<string> SignOutUser([Description("PC name or address.")] string pc, [Description("Session id from list_signed_in_users.")] int sessionId)
     {
-        var target = Find(pc);
+        var target = WindowsOnly(Find(pc));
         var session = await Session(target, sessionId);
         await Authorize(AgentCapability.SignOutAndMessage, $"Sign {session.Account} out of {Label(target)} (session {sessionId})",
             "Apps open in that session close and unsaved work is lost.", target);
@@ -216,11 +219,31 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
     {
         if (string.IsNullOrWhiteSpace(message)) throw new McpException("The message is empty.");
         if (message.Length > 2000) throw new McpException("The message is too long (over 2000 characters).");
-        var target = Find(pc);
+        var target = WindowsOnly(Find(pc));
         var session = await Session(target, sessionId);
         await Authorize(AgentCapability.SignOutAndMessage, $"Send a message to {session.Account} on {Label(target)}", message, target);
         await host.SendMessageAsync(target, session, message);
         return $"Message shown to {session.Account} on {target.Title}.";
+    }
+
+    /// <summary>
+    /// Refuses VNC PCs (Macs) before anything is asked or run: remote actions use Windows remote administration, so the user
+    /// isn't shown an approval for a request that can't work.
+    /// </summary>
+    private static T WindowsOnly<T>(T targets) where T : class
+    {
+        var vnc = targets switch
+        {
+            Connection one => one.IsVnc ? new[] { one } : Array.Empty<Connection>(),
+            IEnumerable<Connection> many => many.Where(c => c.IsVnc).ToArray(),
+            _ => Array.Empty<Connection>(),
+        };
+        if (vnc.Length > 0)
+        {
+            throw new McpException($"{string.Join(", ", vnc.Select(c => c.Title))}: remote actions work only on Windows PCs, and this is a VNC PC " +
+                "(for example a Mac). Open a session to it and use the session tools instead.");
+        }
+        return targets;
     }
 
     // ---- Wake -------------------------------------------------------------------------------------------------
@@ -241,9 +264,16 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
     public async Task<string> AddPc(
         [Description("PC name or IP address, optionally with :port.")] string address,
         [Description("Display name (optional).")] string? name = null,
-        [Description("Existing group name (optional).")] string? group = null)
+        [Description("Existing group name (optional).")] string? group = null,
+        [Description("\"rdp\" for Windows Remote Desktop (the default), or \"vnc\" for a Mac's Screen Sharing or another VNC server.")] string? protocol = null)
     {
-        var (hostName, port) = HostParsing.SplitHostPort(address.Trim());
+        var kind = protocol?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "rdp" => ConnectionProtocol.Rdp,
+            "vnc" => ConnectionProtocol.Vnc,
+            _ => throw new McpException($"“{protocol}” isn't a protocol RDP Hub knows: use \"rdp\" or \"vnc\"."),
+        };
+        var (hostName, port) = HostParsing.SplitHostPort(address.Trim(), Connection.DefaultPortFor(kind));
         if (!RemoteTarget.IsSafeHost(hostName) || port is < 1 or > 65535)
         {
             throw new McpException($"“{address}” isn't a valid PC name or address.");
@@ -251,7 +281,7 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
         var groupId = GroupId(group);
         var pc = new Connection
         {
-            Host = hostName, Port = port, DisplayName = name?.Trim() ?? "", GroupId = groupId, Source = ConnectionSource.AddedByAgent,
+            Host = hostName, Port = port, Protocol = kind, DisplayName = name?.Trim() ?? "", GroupId = groupId, Source = ConnectionSource.AddedByAgent,
         };
         await Authorize(AgentCapability.EditLibrary, $"Add PC {Label(pc)}" + (group is null ? "" : $" to “{group}”"));
         await host.UpdateLibraryAsync(d => d.WithConnection(pc));
@@ -296,7 +326,7 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
     {
         if (delaySeconds is < 0 or > PowerAction.MaxDelaySeconds) throw new McpException("The delay must be 0 to 86400 seconds.");
         if (message is { Length: > 500 }) throw new McpException("The message is too long (over 500 characters).");
-        var targets = FindAll(pcs);
+        var targets = WindowsOnly(FindAll(pcs));
         var action = new PowerAction(kind, delaySeconds, string.IsNullOrWhiteSpace(message) ? null : message.Trim(), force);
         var when = delaySeconds == 0 ? "now" : $"in {TimeSpan.FromSeconds(delaySeconds):g}";
         await Authorize(AgentCapability.RestartAndShutDown, $"{action.Verb} {Names(targets)} {when}" + (force ? ", closing apps with unsaved work" : ""),

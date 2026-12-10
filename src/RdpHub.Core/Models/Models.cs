@@ -17,6 +17,18 @@ public enum ConnectionSource
     AddedByAgent,
 }
 
+/// <summary>How RDP Hub talks to a saved PC.</summary>
+public enum ConnectionProtocol
+{
+    /// <summary>Windows Remote Desktop, through the Windows RDP control. Remote actions (PowerShell, restart) work too.</summary>
+    Rdp,
+
+    /// <summary>
+    /// VNC (RFB), for example a Mac's built-in Screen Sharing. Only the session itself: remote actions are Windows-only.
+    /// </summary>
+    Vnc,
+}
+
 /// <summary>A user-defined folder of connections, like the old Remote Desktop app's groups.</summary>
 public sealed record Group(Guid Id, string Name)
 {
@@ -42,11 +54,15 @@ public sealed record CredentialProfile(Guid Id, string Name, string UserName)
 public sealed record Connection
 {
     public const int DefaultPort = 3389;
+    public const int DefaultVncPort = 5900;
 
     public Guid Id { get; init; } = Guid.NewGuid();
     public string DisplayName { get; init; } = "";
     public string Host { get; init; } = "";
     public int Port { get; init; } = DefaultPort;
+
+    /// <summary>RDP (Windows) or VNC (a Mac's Screen Sharing, or any VNC server). Older saved PCs have none, so they are RDP.</summary>
+    public ConnectionProtocol Protocol { get; init; } = ConnectionProtocol.Rdp;
     public string? UserName { get; init; }
     public Guid? GroupId { get; init; }
     public bool IsFavorite { get; init; }
@@ -69,6 +85,12 @@ public sealed record Connection
     /// </summary>
     public bool SignInAtPc { get; init; }
 
+    /// <summary>
+    /// VNC only: ask for the screen uncompressed. A Mac then answers sooner and sends more updates a second, but a
+    /// full-screen change costs about 4 bytes a pixel (about 100 MB/s at 2560x1440), so it is for a wired gigabit network.
+    /// </summary>
+    public bool VncUncompressed { get; init; }
+
     /// <summary>The credential profile this PC signs in with (and uses for remote actions), if one is chosen.</summary>
     public Guid? CredentialProfileId { get; init; }
 
@@ -76,9 +98,20 @@ public sealed record Connection
     [JsonIgnore]
     public string Title => string.IsNullOrWhiteSpace(DisplayName) ? Host : DisplayName;
 
-    /// <summary>Host plus port when the port is not the RDP default.</summary>
+    /// <summary>A VNC PC: no Windows remote actions, no smart cards, no Windows sign-in screen.</summary>
     [JsonIgnore]
-    public string Address => Port == DefaultPort ? Host : $"{Host}:{Port}";
+    public bool IsVnc => Protocol == ConnectionProtocol.Vnc;
+
+    /// <summary>Host plus port when the port is not the protocol's default.</summary>
+    [JsonIgnore]
+    public string Address => Port == DefaultPortFor(Protocol) ? Host : $"{Host}:{Port}";
+
+    /// <summary>The address as listed on Home: VNC PCs are marked, so a Mac stands out among Windows PCs.</summary>
+    [JsonIgnore]
+    public string AddressLabel => IsVnc ? $"{Address} · VNC" : Address;
+
+    /// <summary>The port a protocol uses when none is typed: 3389 for RDP, 5900 for VNC.</summary>
+    public static int DefaultPortFor(ConnectionProtocol protocol) => protocol == ConnectionProtocol.Vnc ? DefaultVncPort : DefaultPort;
 }
 
 /// <summary>The whole saved library: groups, the connections in them, and credential profiles.</summary>

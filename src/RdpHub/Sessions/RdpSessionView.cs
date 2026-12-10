@@ -6,20 +6,11 @@ using RdpHub.Platform;
 
 namespace RdpHub.Sessions;
 
-public enum SessionState
-{
-    Connecting,
-    Connected,
-    Disconnected,
-}
-
-public sealed record SessionEndedEventArgs(int Reason, string Message, bool IsUserInitiated, bool IsLogonFailure);
-
 /// <summary>
 /// One embedded remote desktop. Hosts the Windows RDP ActiveX control (mstscax.dll) and keeps the
 /// remote desktop resolution matched to the pane size as the window is resized.
 /// </summary>
-public sealed partial class RdpSessionView : UserControl
+public sealed partial class RdpSessionView : SessionView
 {
     // Disconnect reasons from MS-RDPBCGR / mstscax: local, remote-by-user and remote-by-server are normal endings.
     private static readonly HashSet<int> NormalEndings = new() { 1, 2, 3 };
@@ -31,7 +22,6 @@ public sealed partial class RdpSessionView : UserControl
 
     private readonly AxMsRdpClient9NotSafeForScripting _rdp;
     private readonly System.Windows.Forms.Timer _resizeTimer;
-    private readonly SessionOverlay _overlay;
 
     private (int Width, int Height) _appliedSize;
     private bool _canResizeLive;
@@ -43,24 +33,17 @@ public sealed partial class RdpSessionView : UserControl
     // Kept only while the tab is open, so Reconnect works without asking again (the RDP control holds it too).
     private StoredCredential? _credential;
     private int _keyboardHookMode;
+    private bool _usesSmartCard;
+    private bool _signsInAtPc;
 
-    public RdpSessionView(Connection connection)
+    public RdpSessionView(Connection connection) : base(connection)
     {
-        Connection = connection;
-        Dock = DockStyle.Fill;
-        BackColor = Color.Black;
-
         _rdp = new AxMsRdpClient9NotSafeForScripting { Dock = DockStyle.Fill };
-        _overlay = new SessionOverlay();
-        _overlay.ReconnectClicked += (_, _) => Reconnect();
-        _overlay.CloseClicked += (_, _) => CloseRequested?.Invoke(this, EventArgs.Empty);
         _resizeTimer = new System.Windows.Forms.Timer { Interval = (int)ResizeDelay.TotalMilliseconds };
         _resizeTimer.Tick += (_, _) => ApplyPaneSize();
 
         Controls.Add(_rdp);
-        Controls.Add(_overlay);
-        _overlay.BringToFront();
-        _overlay.ShowBusy($"Connecting to {connection.Title}…");
+        SetState(SessionState.Connecting, $"Connecting to {connection.Title}…"); // Keeps the overlay on top.
 
         // Control events can still arrive while the view is being torn down; ignore them then.
         _rdp.OnConnected += (_, _) => { if (!_disposed) OnConnected(); };
@@ -68,48 +51,32 @@ public sealed partial class RdpSessionView : UserControl
         _rdp.OnDisconnected += (_, e) => OnDisconnected(e.discReason);
         _rdp.OnFatalError += (_, e) => OnDisconnected(-e.errorCode);
         // Ctrl+Alt+Break inside the session asks the container to toggle full screen.
-        _rdp.OnRequestGoFullScreen += (_, _) => FullScreenToggleRequested?.Invoke(this, EventArgs.Empty);
-        _rdp.OnRequestLeaveFullScreen += (_, _) => FullScreenToggleRequested?.Invoke(this, EventArgs.Empty);
+        _rdp.OnRequestGoFullScreen += (_, _) => RequestFullScreenToggle();
+        _rdp.OnRequestLeaveFullScreen += (_, _) => RequestFullScreenToggle();
     }
-
-    public Connection Connection { get; }
-
-    public SessionState State { get; private set; } = SessionState.Connecting;
-
-    public event EventHandler? StateChanged;
-
-    public event EventHandler<SessionEndedEventArgs>? Ended;
-
-    /// <summary>Raised once the remote desktop is signed in; the main window re-installs its hotkey hook then.</summary>
-    public event EventHandler? LoggedIn;
-
-    /// <summary>The user asked to close this tab from the disconnected screen.</summary>
-    public event EventHandler? CloseRequested;
-
-    public event EventHandler? FullScreenToggleRequested;
 
     /// <summary>
     /// The account this session signed in with, for acting on the remote session (signing it out). Null for a smart
     /// card sign-in: the card and PIN went straight to the control, so RDP Hub has no account to act with.
     /// </summary>
-    public StoredCredential? SignedInAs => UsesSmartCard || SignsInAtPc ? null : _credential;
+    public override StoredCredential? SignedInAs => UsesSmartCard || SignsInAtPc ? null : _credential;
 
-    /// <summary>Signed in with a smart card or security key certificate (and its PIN) rather than a password.</summary>
-    public bool UsesSmartCard { get; private set; }
+    public override bool UsesSmartCard => _usesSmartCard;
 
-    /// <summary>Signs in on the PC's own sign-in screen, shown in the tab; RDP Hub sent no account.</summary>
-    public bool SignsInAtPc { get; private set; }
+    public override bool SignsInAtPc => _signsInAtPc;
+
+    protected override bool IsClosed => _disposed;
 
     /// <param name="credential">
     /// The account to sign in with: a user name and password, only kept in memory while the tab is open, for reconnects.
     /// Or <see cref="StoredCredential.SmartCard"/>: the control asks for the card and PIN itself, each time it connects.
     /// Or <see cref="StoredCredential.AtPc"/>: no account; the PC shows its own sign-in screen.
     /// </param>
-    public void Connect(StoredCredential credential, int keyboardHookMode)
+    public override void Connect(StoredCredential credential, int keyboardHookMode)
     {
         _credential = credential;
-        UsesSmartCard = credential.IsSmartCard;
-        SignsInAtPc = credential.IsAtPc;
+        _usesSmartCard = credential.IsSmartCard;
+        _signsInAtPc = credential.IsAtPc;
         _keyboardHookMode = keyboardHookMode;
         _ended = false;
         _reconnecting = false;
@@ -177,7 +144,7 @@ public sealed partial class RdpSessionView : UserControl
     }
 
     /// <summary>Drops and re-opens the connection in the same tab, with the same credentials (or the same card and PIN).</summary>
-    public void Reconnect()
+    public override void Reconnect()
     {
         if (_credential is null || _disposed)
         {
@@ -223,7 +190,7 @@ public sealed partial class RdpSessionView : UserControl
         }
     }
 
-    public void Disconnect()
+    public override void Disconnect()
     {
         if (State == SessionState.Disconnected || !_rdp.IsHandleCreated)
         {
@@ -242,7 +209,7 @@ public sealed partial class RdpSessionView : UserControl
         }
     }
 
-    public void FocusSession()
+    public override void FocusSession()
     {
         if (State == SessionState.Connected)
         {
@@ -277,7 +244,6 @@ public sealed partial class RdpSessionView : UserControl
         {
             _resizeTimer.Stop();
             _resizeTimer.Dispose();
-            DisposeChrome();
             EndRecording("its tab was closed"); // The file still finishes in the background.
             _disposed = true; // First, so the disconnect below raises no events into a closing window.
             Disconnect();
@@ -316,7 +282,7 @@ public sealed partial class RdpSessionView : UserControl
         _resizeFailures = 0;
         ResetAgentState();
         SetState(SessionState.Connected, "");
-        LoggedIn?.Invoke(this, EventArgs.Empty);
+        RaiseLoggedIn();
         ApplyPaneSize();
     }
 
@@ -388,7 +354,7 @@ public sealed partial class RdpSessionView : UserControl
         var message = DescribeReason(reason);
         SetState(SessionState.Disconnected, message);
         var userInitiated = NormalEndings.Contains(reason);
-        Ended?.Invoke(this, new SessionEndedEventArgs(reason, message, userInitiated, LogonFailures.Contains(reason)));
+        RaiseEnded(new SessionEndedEventArgs(reason, message, userInitiated, LogonFailures.Contains(reason)));
     }
 
     private string DescribeReason(int reason)
@@ -412,26 +378,6 @@ public sealed partial class RdpSessionView : UserControl
         {
             return $"Disconnected (code {reason}).";
         }
-    }
-
-    private void SetState(SessionState state, string message)
-    {
-        State = state;
-        switch (state)
-        {
-            case SessionState.Connecting:
-                _overlay.ShowBusy(message);
-                break;
-            case SessionState.Disconnected:
-                _overlay.ShowEnded($"Disconnected from {Connection.Title}", message);
-                break;
-        }
-        _overlay.Visible = state != SessionState.Connected;
-        if (_overlay.Visible)
-        {
-            _overlay.BringToFront();
-        }
-        StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void SetExtendedProperty(string name, uint value)

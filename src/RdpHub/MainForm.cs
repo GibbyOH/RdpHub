@@ -108,7 +108,7 @@ public sealed partial class MainForm : Form
     {
         _tabStrip = new SessionTabStrip(HomeKey);
         _tabStrip.TabClicked += (_, key) => ShowTab(key);
-        _tabStrip.TabCloseClicked += (_, key) => CloseSession(key as RdpSessionView);
+        _tabStrip.TabCloseClicked += (_, key) => CloseSession(key as SessionView);
 
         _content = new Panel { Dock = DockStyle.Fill };
         _home = BuildHome();

@@ -212,8 +212,21 @@ public sealed partial class MainForm : IAgentHost
             Interlocked.Decrement(ref _pendingApprovals);
         }
     }
-    Task<CommandResult> IAgentHost.RunPowerShellAsync(Connection pc, string script, CancellationToken cancellationToken) =>
-        RemotePowerShell.RunAsync(pc.Host, AgentCredential(pc), script, AgentCommandTimeout, cancellationToken);
+    Task<CommandResult> IAgentHost.RunPowerShellAsync(Connection pc, string script, CancellationToken cancellationToken)
+    {
+        RefuseVncForAgents(pc);
+        return RemotePowerShell.RunAsync(pc.Host, AgentCredential(pc), script, AgentCommandTimeout, cancellationToken);
+    }
+
+    /// <summary>Remote actions use Windows remote administration, so a VNC PC (a Mac) is refused before any account is sent to it.</summary>
+    private static void RefuseVncForAgents(Connection pc)
+    {
+        if (pc.IsVnc)
+        {
+            throw new McpException($"{pc.Title} is a VNC PC (for example a Mac). Remote actions work only on Windows PCs; " +
+                "open a session to it and use the session tools instead.");
+        }
+    }
 
     Task<IReadOnlyList<RemoteSession>> IAgentHost.ListSessionsAsync(Connection pc) =>
         Remote(pc, () => RemoteSessions.List(pc.Host));
@@ -289,7 +302,7 @@ public sealed partial class MainForm : IAgentHost
             }
         });
 
-    private Sessions.RdpSessionView? SignedInSession(Connection pc) =>
+    private Sessions.SessionView? SignedInSession(Connection pc) =>
         _sessions.FirstOrDefault(s => s.Connection.Id == pc.Id && s.State == Sessions.SessionState.Connected);
 
     /// <summary>
@@ -361,6 +374,7 @@ public sealed partial class MainForm : IAgentHost
     /// <summary>A remote-administration call as the PC's saved (or default) account, with failures turned into plain messages for the agent.</summary>
     private Task<T> Remote<T>(Connection pc, Func<T> call) => Task.Run(() =>
     {
+        RefuseVncForAgents(pc);
         try
         {
             return NetworkLogon.Run(AgentCredential(pc), call);

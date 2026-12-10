@@ -153,7 +153,7 @@ public sealed partial class MainForm
     /// </summary>
     private Connection? FindRelay(Connection target, IPAddress targetAddress) =>
         _data.Connections
-            .Where(c => c.Id != target.Id && IsOnline(c.Id))
+            .Where(c => c.Id != target.Id && !c.IsVnc && IsOnline(c.Id)) // The relay runs PowerShell, so it must be Windows.
             .FirstOrDefault(c => LastKnownAddress(c.Host) is { } ip && WakeScripts.SameSubnet(ip, targetAddress) && RemoteAccount(c).Allowed);
 
     /// <summary>
@@ -173,7 +173,7 @@ public sealed partial class MainForm
         var discovering = rediscover || _settings.HyperVHosts.Count == 0;
         if (rediscover) _hyperVHostsRediscovered = true;
         var candidates = discovering
-            ? _data.Connections.Where(c => IsOnline(c.Id)).Select(c => c.Host).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+            ? _data.Connections.Where(c => !c.IsVnc && IsOnline(c.Id)).Select(c => c.Host).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
             : _settings.HyperVHosts.ToArray();
         SetStatus(discovering ? $"Looking for Hyper-V hosts among {candidates.Length} online PC(s) (once)…" : "Asking the Hyper-V hosts…");
         var found = await ListVmsOnAsync(candidates);

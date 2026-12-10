@@ -109,7 +109,7 @@ public sealed partial class ConnectionsView
         var textX = tile.Right + Ui.Scale(this, 12);
         var starWidth = card.Connection.IsFavorite ? Ui.Scale(this, 24) : 0;
         Ui.DrawText(g, card.Connection.Title, Ui.BodyStrong, new Rectangle(textX, r.Y + Ui.Scale(this, 14), r.Right - textX - pad - starWidth, Ui.Scale(this, 22)), p.Text);
-        Ui.DrawText(g, card.Connection.Address, Ui.Caption, new Rectangle(textX, r.Y + Ui.Scale(this, 36), r.Right - textX - pad, Ui.Scale(this, 18)), p.TextSecondary);
+        Ui.DrawText(g, card.Connection.AddressLabel, Ui.Caption, new Rectangle(textX, r.Y + Ui.Scale(this, 36), r.Right - textX - pad, Ui.Scale(this, 18)), p.TextSecondary);
         if (card.Connection.IsFavorite)
         {
             Ui.DrawGlyph(g, Glyph.StarFilled, new Rectangle(r.Right - pad - Ui.Scale(this, 18), r.Y + Ui.Scale(this, 14), Ui.Scale(this, 18), Ui.Scale(this, 22)),
@@ -141,7 +141,7 @@ public sealed partial class ConnectionsView
         var textWidth = r.Right - textX - infoWidth;
         var title = (card.Connection.IsFavorite ? "★ " : "") + card.Connection.Title;
         Ui.DrawText(g, title, Ui.BodyStrong, new Rectangle(textX, r.Y + Ui.Scale(this, 6), textWidth, Ui.Scale(this, 22)), p.Text);
-        Ui.DrawText(g, card.Connection.Address, Ui.Caption, new Rectangle(textX, r.Y + Ui.Scale(this, 27), textWidth, Ui.Scale(this, 18)), p.TextSecondary);
+        Ui.DrawText(g, card.Connection.AddressLabel, Ui.Caption, new Rectangle(textX, r.Y + Ui.Scale(this, 27), textWidth, Ui.Scale(this, 18)), p.TextSecondary);
 
         var infoX = r.Right - infoWidth;
         var third = infoWidth / 3;
@@ -158,7 +158,7 @@ public sealed partial class ConnectionsView
         var cells = ColumnRects(r.X, r.Width);
         var y = r.Y;
         Ui.DrawText(g, (card.Connection.IsFavorite ? "★ " : "") + card.Connection.Title, Ui.Body, Cell(cells[0], y, r.Height), p.Text);
-        Ui.DrawText(g, card.Connection.Address, Ui.Body, Cell(cells[1], y, r.Height), p.TextSecondary);
+        Ui.DrawText(g, card.Connection.AddressLabel, Ui.Body, Cell(cells[1], y, r.Height), p.TextSecondary);
         Ui.DrawText(g, card.GroupName, Ui.Body, Cell(cells[2], y, r.Height), p.TextSecondary);
         DrawStatus(g, p, card, Cell(cells[3], y, r.Height));
         var last = card.HasOpenSession ? "Connected now" : Format.Relative(card.Connection.LastConnectedAt, "Never");

@@ -47,7 +47,7 @@ public sealed partial class MainForm
     {
         try
         {
-            return CredentialStore.Read(connection.Host);
+            return CredentialStore.Read(CredentialKey(connection));
         }
         catch (Win32Exception)
         {
@@ -154,7 +154,7 @@ public sealed partial class MainForm
 
     private async Task PowerAsync(PowerActionKind kind)
     {
-        var targets = SelectedConnections().ToArray();
+        var targets = WindowsOnly(SelectedConnections(), kind == PowerActionKind.Restart ? "Restart" : "Shut down");
         if (targets.Length == 0 || RefuseThisPc(targets, kind == PowerActionKind.Restart ? "restart" : "shut down")) return;
         var openSessions = _sessions.Count(s => targets.Any(t => t.Id == s.Connection.Id) && s.State != Sessions.SessionState.Disconnected);
         // Show exactly which machines will be hit: the name and the address it resolves to right now.
@@ -186,7 +186,7 @@ public sealed partial class MainForm
 
     private async Task AbortPowerAsync()
     {
-        var targets = SelectedConnections().ToArray();
+        var targets = WindowsOnly(SelectedConnections(), "Cancel restart");
         if (targets.Length == 0 || RefuseThisPc(targets, "cancel a restart on")) return;
         if (targets.Length > 1 && MessageBox.Show(this,
                 $"Cancel any pending restart or shutdown on these {targets.Length} PCs? This also cancels restarts scheduled by others (for example patching).\n\n" +
@@ -215,8 +215,8 @@ public sealed partial class MainForm
 
     private void ShowSessions()
     {
-        var selection = SelectedConnections();
-        if (selection.Count != 1 || RefuseThisPc(selection, "manage sessions on")) return;
+        var selection = WindowsOnly(SelectedConnections(), "Signed-in users");
+        if (selection.Length != 1 || RefuseThisPc(selection, "manage sessions on")) return;
         var target = selection[0];
         var window = new SessionsWindow(target,
             load: () => Friendly(async () =>
@@ -280,7 +280,7 @@ public sealed partial class MainForm
     /// <param name="chosen">PCs picked in the Script library; otherwise the open session's PC or the selection on Home.</param>
     private void ShowRunCommand(string? initialScript = null, IReadOnlyList<Core.Models.Connection>? chosen = null)
     {
-        var targets = (chosen ?? SelectedConnections()).ToArray();
+        var targets = WindowsOnly(chosen ?? SelectedConnections(), "Run command");
         if (targets.Length == 0) return;
         var window = new RunCommandWindow(targets, CredentialLookup,
             snippets: () => RemoteScript.BuiltIn.Concat(_settings.CommandSnippets).ToArray(),
@@ -318,7 +318,8 @@ public sealed partial class MainForm
             var address = await Task.Run(() => LastKnownAddress(target.Host));
             var mac = address is null ? null : await Task.Run(() => WakeOnLan.LearnFromArp(address));
             var account = RemoteAccount(target);
-            if (mac is null && address is not null && account.Allowed && (explicitRequest || account.Account is not null))
+            // Asking the PC itself uses Windows PowerShell remoting, so a VNC PC (a Mac) is only looked up in this PC's ARP table.
+            if (mac is null && address is not null && !target.IsVnc && account.Allowed && (explicitRequest || account.Account is not null))
             {
                 var result = await RemotePowerShell.RunAsync(target.Host, account.Account, RemoteScript.MacQuery, TimeSpan.FromSeconds(45), CancellationToken.None);
                 var adapters = RemoteScript.ParseMacQuery(result.Output);

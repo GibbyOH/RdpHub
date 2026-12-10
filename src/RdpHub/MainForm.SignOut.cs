@@ -15,13 +15,18 @@ public sealed partial class MainForm
     private readonly HashSet<Guid> _signingOut = new();
     private bool _quitConfirmed;
 
-    /// <summary>Open tabs that are signed in, so there is a Windows session to sign out of.</summary>
-    private RdpSessionView[] SignedInSessions() =>
-        _sessions.Where(s => s.State == SessionState.Connected).ToArray();
+    /// <summary>Open RDP tabs that are signed in, so there is a Windows session to sign out of (a VNC session has none).</summary>
+    private SessionView[] SignedInSessions() =>
+        _sessions.Where(s => s.State == SessionState.Connected && !s.Connection.IsVnc).ToArray();
 
-    private async Task SignOutOfSessionAsync(RdpSessionView view)
+    private async Task SignOutOfSessionAsync(SessionView view)
     {
         var target = view.Connection;
+        if (target.IsVnc)
+        {
+            SetStatus($"{target.Title} is a VNC session: sign out on the Mac itself (Apple menu → Log Out), or use Disconnect.");
+            return;
+        }
         if (view.State != SessionState.Connected)
         {
             SetStatus($"{target.Title} isn't signed in, so there's nothing to sign out of.");
@@ -125,7 +130,7 @@ public sealed partial class MainForm
     }
 
     /// <summary>Signs out of each session in turn (one at a time, so any password prompt is about one PC). Returns the failures.</summary>
-    private async Task<IReadOnlyList<string>> SignOutAllAsync(IReadOnlyList<RdpSessionView> views, bool confirmCardAccount = false)
+    private async Task<IReadOnlyList<string>> SignOutAllAsync(IReadOnlyList<SessionView> views, bool confirmCardAccount = false)
     {
         var failures = new List<string>();
         var done = 0;
@@ -163,7 +168,7 @@ public sealed partial class MainForm
     /// A smart card tab has no known account, so its session is looked up first (the only live one opened from this PC)
     /// and, when <paramref name="confirmCardAccount"/> is set, the user confirms the account it found before anything ends.
     /// </summary>
-    private async Task<bool> SignOutAsync(RdpSessionView view, StoredCredential? account, bool confirmCardAccount)
+    private async Task<bool> SignOutAsync(SessionView view, StoredCredential? account, bool confirmCardAccount)
     {
         var target = view.Connection;
         if (account is null)
