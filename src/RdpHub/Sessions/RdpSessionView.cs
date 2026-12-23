@@ -14,7 +14,6 @@ public sealed partial class RdpSessionView : SessionView
 {
     // Disconnect reasons from MS-RDPBCGR / mstscax: local, remote-by-user and remote-by-server are normal endings.
     private static readonly HashSet<int> NormalEndings = new() { 1, 2, 3 };
-    private static readonly HashSet<int> LogonFailures = new() { 2055, 2567, 2823, 3335, 3591, 3847 };
     // "The remote computer requires Network Level Authentication, which your computer does not support."
     private const int NlaRequired = 2825;
     private static readonly TimeSpan ResizeDelay = TimeSpan.FromMilliseconds(350);
@@ -354,7 +353,8 @@ public sealed partial class RdpSessionView : SessionView
         var message = DescribeReason(reason);
         SetState(SessionState.Disconnected, message);
         var userInitiated = NormalEndings.Contains(reason);
-        RaiseEnded(new SessionEndedEventArgs(reason, message, userInitiated, LogonFailures.Contains(reason)));
+        RaiseEnded(new SessionEndedEventArgs(reason, message, userInitiated,
+            RdpSignInFailures.IsSignInFailure(reason), RdpSignInFailures.IsWrongPassword(reason)));
     }
 
     private string DescribeReason(int reason)

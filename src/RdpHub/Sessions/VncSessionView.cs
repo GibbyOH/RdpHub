@@ -180,7 +180,7 @@ public sealed partial class VncSessionView : SessionView
         var logonFailure = error is VncAuthenticationException;
         var message = userInitiated ? "You disconnected." : Describe(error);
         SetState(SessionState.Disconnected, message);
-        RaiseEnded(new SessionEndedEventArgs(0, message, userInitiated, logonFailure));
+        RaiseEnded(new SessionEndedEventArgs(0, message, userInitiated, logonFailure, IsWrongPassword: logonFailure));
     }
 
     private string Describe(Exception? error) => error switch

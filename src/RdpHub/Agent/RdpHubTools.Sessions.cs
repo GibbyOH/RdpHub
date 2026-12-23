@@ -36,7 +36,7 @@ public sealed partial class RdpHubTools
     public async Task<CallToolResult> ScreenshotSession([Description("PC name or address of an open session (see list_open_sessions).")] string pc)
     {
         var target = Find(pc);
-        await Authorize(AgentCapability.ViewSessionScreens, $"See the screen of the session to {Label(target)} for {GrantMinutes}", ScreenNote, target);
+        await Authorize(AgentCapability.ViewSessionScreens, $"See the screen of the session to {AgentText.Label(target)} for {GrantMinutes}", ScreenNote, target);
         var shot = await host.DriveSessionAsync(target, d => Task.FromResult(d.Screenshot()), Aborted);
         var info = Serialize(new
         {
@@ -145,7 +145,7 @@ public sealed partial class RdpHubTools
         var target = Find(pc);
         var details = typed is null ? ControlNote : $"{ControlNote}\n\nText to type:\n{typed}";
         await Authorize(AgentCapability.ControlSessions,
-            $"Control the session to {Label(target)} (keyboard, mouse and screen) for {GrantMinutes}, starting with: {action}", details, target);
+            $"Control the session to {AgentText.Label(target)} (keyboard, mouse and screen) for {GrantMinutes}, starting with: {action}", details, target);
         var aborted = Aborted;
         return await host.DriveSessionAsync(target, d => run(d, aborted), aborted);
     }

@@ -29,7 +29,7 @@ public sealed partial class RdpHubTools
     public async Task<string> StartRecording([Description("PC name or address of an open session (see list_open_sessions).")] string pc)
     {
         var target = Find(pc);
-        await Authorize(AgentCapability.RecordSessions, $"Record the session to {Label(target)} to a video file", RecordNote, target);
+        await Authorize(AgentCapability.RecordSessions, $"Record the session to {AgentText.Label(target)} to a video file", RecordNote, target);
         var path = await host.DriveSessionAsync(target, d => d.StartRecordingAsync(Platform.RecordingFolders.PickWritable()), Aborted);
         return Serialize(new
         {
@@ -47,7 +47,7 @@ public sealed partial class RdpHubTools
     {
         var target = Find(pc);
         // Stopping only ever reduces what's captured, so it needs no approval; it's still logged.
-        host.Log(Client, "stop recording", Label(target));
+        host.Log(Client, "stop recording", AgentText.Label(target));
         var result = await host.DriveSessionAsync(target, d => d.IsRecording
             ? d.StopRecordingAsync("the agent stopped it")
             : throw new McpException($"The session to {target.Title} isn't being recorded. Recordings also stop when their session closes; " +

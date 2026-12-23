@@ -211,8 +211,9 @@ public sealed partial class MainForm
                 var failed = view.Connection.IsVnc ? view.AttemptedCredential : view.SignedInAs;
                 RemoveSession(view);
                 // A password that failed: forget it if it was this PC's own saved one, and ask again. A profile's password is
-                // shared by other PCs, so it stays; the prompt offers to update it.
-                if (failed is not null && OwnCredential(view.Connection) == failed)
+                // shared by other PCs, so it stays; the prompt offers to update it. So does the password of an account that's
+                // locked, disabled or expired: it's still right once the account works again.
+                if (e.IsWrongPassword && failed is not null && OwnCredential(view.Connection) == failed)
                 {
                     TryDeleteCredential(view.Connection);
                 }

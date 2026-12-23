@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -10,7 +10,7 @@
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <AssemblyTitle>RDP Hub</AssemblyTitle>
     <Product>RDP Hub</Product>
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <Authors>Joshua L. Gibson</Authors>
     <Company>Quantex Secure LLC</Company>
     <Copyright>Copyright (c) 2026 Joshua L. Gibson</Copyright>
@@ -23,6 +23,11 @@
     <PlatformTarget Condition="'$(RuntimeIdentifier)' == 'win-arm64'">ARM64</PlatformTarget>
     <PlatformTarget Condition="'$(RuntimeIdentifier)' != 'win-arm64'">x64</PlatformTarget>
     <SelfContained>false</SelfContained>
+    <!-- WFO1000 is about how the visual designer saves a control's properties; every window here is built in code. -->
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
+    <!-- The .NET runtime the installer bundles. Windows Update doesn't patch that copy, so raise this for every release
+         (tools/build-installer.ps1 checks it) from https://dotnet.microsoft.com/download/dotnet/10.0. -->
+    <RuntimeFrameworkVersion Condition="'$(SelfContained)' == 'true'">10.0.16</RuntimeFrameworkVersion>
   </PropertyGroup>
 
   <ItemGroup>
