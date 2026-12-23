@@ -110,10 +110,20 @@ public sealed partial class MainForm
         }
         using var dialog = new ConnectionEditorDialog(connection, _data.Groups, isNew: false,
             Core.Remote.HyperVHosts.ForConnection(_data, _settings, null), _data.CredentialProfiles);
-        if (dialog.ShowDialog(this) == DialogResult.OK)
+        if (dialog.ShowDialog(this) != DialogResult.OK)
         {
-            SaveLibrary(_data.WithConnection(dialog.Result));
-            CheckStatusSoon();
+            return;
+        }
+        var edited = Core.Remote.WakeDetails.AfterEdit(connection, dialog.Result);
+        if (!Core.Remote.WakeDetails.IsSameMachine(connection.Host, edited.Host))
+        {
+            _macLearnAttempted.Remove(edited.Id); // It's another machine now, so learn its MAC address afresh.
+        }
+        SaveLibrary(_data.WithConnection(edited));
+        CheckStatusSoon();
+        if (edited != dialog.Result)
+        {
+            SetStatus($"{edited.Title} has a new address, so the old MAC address and Hyper-V host were cleared. They're learned again while it's online.");
         }
     }
 
@@ -136,11 +146,44 @@ public sealed partial class MainForm
             return;
         }
         var what = selection.Count == 1 ? $"“{selection[0].Title}”" : $"{selection.Count} PCs";
-        if (MessageBox.Show(this, $"Delete {what} from RDP Hub?", "Delete", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+        var passwords = selection.Count == 1 ? "A password saved just for this PC is deleted too." : "Passwords saved just for these PCs are deleted too.";
+        if (MessageBox.Show(this, $"Delete {what} from RDP Hub?\n\n{passwords}", "Delete", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes)
         {
             return;
         }
-        SaveLibrary(selection.Aggregate(_data, (data, c) => data.WithoutConnection(c.Id)));
+        var remaining = selection.Aggregate(_data, (data, c) => data.WithoutConnection(c.Id));
+        if (!SaveLibrary(remaining))
+        {
+            // Not deleted after all: put them back, or the next save would drop them and leave their passwords behind.
+            _data = selection.Aggregate(_data, (data, c) => data.WithConnection(c));
+            RefreshGroups();
+            RefreshConnections();
+            RefreshCredentialsWindow();
+            return;
+        }
+        DeletePasswords(SavedPasswords.Orphaned(selection, remaining));
+    }
+
+    private void DeletePasswords(IReadOnlyList<string> keys)
+    {
+        var failed = new List<string>();
+        foreach (var key in keys)
+        {
+            try
+            {
+                CredentialStore.Delete(key);
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                failed.Add($"{key}: {ex.Message}");
+            }
+        }
+        if (failed.Count > 0)
+        {
+            MessageBox.Show(this, "The PCs were deleted, but these saved passwords weren't. You can remove them in Windows Credential Manager " +
+                $"(their names start with “RdpHub:”).\n\n{string.Join("\n", failed)}", "Delete", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void ForgetPasswords()

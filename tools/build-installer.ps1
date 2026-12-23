@@ -91,6 +91,29 @@ if (-not $SkipTests) {
     Invoke-Step 'Tests' { dotnet test tests\RdpHub.Core.Tests --nologo -v quiet }
 }
 
+# The installer carries its own copy of .NET, which Windows Update never patches: a release must have the latest one.
+function Assert-CurrentRuntime([string]$dir) {
+    $config = Get-Content (Join-Path $dir 'RdpHub.runtimeconfig.json') -Raw | ConvertFrom-Json
+    $bundled = $config.runtimeOptions.includedFrameworks
+    $channel = ([version]$bundled[0].version).ToString(2)
+    try {
+        $latest = Invoke-RestMethod "https://builds.dotnet.microsoft.com/dotnet/release-metadata/$channel/releases.json" -UseBasicParsing
+    } catch {
+        if ($Release) { throw "Couldn't check for the latest .NET $channel runtime: $($_.Exception.Message)" }
+        Write-Warning "Couldn't check for the latest .NET $channel runtime: $($_.Exception.Message)"
+        return
+    }
+    $old = $bundled | Where-Object { [version]$_.version -lt [version]$latest.'latest-runtime' }
+    $problem = if ($latest.'support-phase' -eq 'eol') {
+        ".NET $channel is out of support. Move the projects to a supported version."
+    } elseif ($old) {
+        "The build bundles .NET $($old[0].version), but $($latest.'latest-runtime') is out. Raise RuntimeFrameworkVersion in src\RdpHub\RdpHub.csproj."
+    }
+    if (-not $problem) { Write-Host "Bundles .NET $($bundled[0].version), the latest." -ForegroundColor Green; return }
+    if ($Release) { throw $problem }
+    Write-Warning $problem
+}
+
 foreach ($arch in 'x64', 'arm64') {
     $out = Join-Path $root "publish\$arch"
     if (Test-Path $out) { Remove-Item $out -Recurse -Force }
@@ -98,6 +121,7 @@ foreach ($arch in 'x64', 'arm64') {
     Invoke-Step "Publish $arch" {
         dotnet publish src\RdpHub -c Release -r "win-$arch" --self-contained true -o $out --nologo -v quiet
     }
+    Assert-CurrentRuntime $out
     if (-not $NoSign) { Invoke-Sign $out }
 }
 

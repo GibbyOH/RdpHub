@@ -55,9 +55,9 @@ A personal remote desktop manager that adds the things Windows App doesn't have:
   - **Connecting:** agents such as Claude Code connect to RDP Hub's MCP server at `http://localhost:47830/mcp`, using an access token kept in Windows Credential Manager. **Copy setup command** gives the ready-made `claude mcp add` line.
   - **Who:** this PC only, or listed addresses and networks too.
   - **What:** each kind of action is set to **Off**, **Ask me** or **Allow**. The kinds are: viewing PCs, signed-in users, opening sessions, saved scripts, any PowerShell, restart/shut down, sign out/message, wake, editing the library, seeing open sessions' screens, using the keyboard and mouse in open sessions, and recording open sessions.
-  - **Ask me:** shows the request with the real address and the full script, to approve or deny. It's denied automatically after two minutes.
+  - **Ask me:** shows the request with every PC's real address and the full script, to approve or deny. Invisible characters are marked, and the text you see is exactly what runs. It's denied automatically after two minutes.
   - **Agent-added PCs:** always ask, and only use a password saved for that PC.
-  - **Log:** every request is written to `agent-log.txt`.
+  - **Log:** every request is written to `agent-log.txt`. For scripts, restarts and shutdowns, sign-outs, messages and wakes, so is what came of it, but never a script's output.
   - **Tools:** list_pcs, list_groups, list_signed_in_users, list_scripts, list_open_sessions, open_session, run_powershell, run_saved_script, restart_pcs, shut_down_pcs, cancel_restart_or_shutdown, sign_out_user, send_message, wake_pcs, add_pc, move_pc, rename_pc, create_group.
   - **Working inside a session** (screenshot_session, click, move_mouse, drag, scroll, type_text, press_keys):
     - Works on a signed-in session tab, which is brought to the front. The agent takes a screenshot, then clicks and types at points in that picture. Large desktops are scaled down to about 1.1 megapixels.
@@ -98,7 +98,7 @@ A personal remote desktop manager that adds the things Windows App doesn't have:
 
 ## Install it
 
-Download the installer from the [Releases](../../releases) page. The installers aren't code-signed yet, so Windows SmartScreen asks first: choose **More info → Run anyway**. If you build it yourself, run `installer\Output\RdpHub-Setup-<version>.exe`. One installer works on Intel/AMD and ARM64 (Snapdragon) PCs and installs the matching native build. `rdphub_arm64_setup_<version>.exe` is a smaller, ARM64-only installer; either one upgrades the other. .NET is included, so nothing else is needed. By default it installs for the current user without an admin prompt; choose "everyone" in the wizard to install for all users. Uninstalling asks whether to keep your saved PCs and settings.
+Download the installer from the [Releases](../../releases) page. The installers are signed by **Quantex Secure LLC**. Windows SmartScreen may still ask about a new release: choose **More info** and check that the publisher is Quantex Secure LLC before you run it. If it shows another publisher or an unknown one, don't run it. If you build it yourself, run `installer\Output\RdpHub-Setup-<version>.exe`. One installer works on Intel/AMD and ARM64 (Snapdragon) PCs and installs the matching native build. `rdphub_arm64_setup_<version>.exe` is a smaller, ARM64-only installer; either one upgrades the other. .NET is included, so nothing else is needed. By default it installs for the current user without an admin prompt; choose "everyone" in the wizard to install for all users. Uninstalling asks whether to keep your saved PCs and settings.
 
 To build the installer (needs [Inno Setup 6](https://jrsoftware.org/isdl.php)):
 
@@ -120,7 +120,7 @@ The build signs the app's files, both installers and their uninstallers (needs t
 dist/RdpHub.exe
 ```
 
-Needs the .NET 8 Desktop Runtime. Data lives in `%APPDATA%\RdpHub` (`library.json`, `settings.json`). Passwords are kept in Windows Credential Manager under `RdpHub:<host>`, never in those files.
+Needs the .NET 10 Desktop Runtime and the ASP.NET Core 10 Runtime. Data lives in `%APPDATA%\RdpHub` (`library.json`, `settings.json`). Passwords are kept in Windows Credential Manager under `RdpHub:<host>`, never in those files.
 
 To rebuild:
 

@@ -5,6 +5,7 @@ using RdpHub.Platform;
 using RdpHub.Sessions;
 using RdpHub.UI;
 using RdpHub.UI.Fluent;
+using StatusBar = RdpHub.UI.StatusBar; // Not the old Windows Forms control of that name.
 
 namespace RdpHub;
 
@@ -172,12 +173,15 @@ public sealed partial class MainForm : Form
 
     private void SetStatus(string text) => _statusBar.Message = text;
 
-    private void SaveLibrary(HubData data)
+    /// <summary>Takes on the new library and saves it. False when saving failed (the user has been told).</summary>
+    private bool SaveLibrary(HubData data)
     {
         _data = data;
+        var saved = false;
         try
         {
             _libraryStore.Save(data);
+            saved = true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -186,6 +190,7 @@ public sealed partial class MainForm : Form
         RefreshGroups();
         RefreshConnections();
         RefreshCredentialsWindow();
+        return saved;
     }
 
     private void SaveSettings(AppSettings settings)

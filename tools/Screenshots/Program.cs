@@ -97,7 +97,16 @@ internal static class Program
         await Window(new AgentSettingsDialog(new AppSettings { AgentServerEnabled = true }, Path.Combine(Path.GetTempPath(), "none.txt")), "agent-access.png");
 
         await Window(new AgentApprovalDialog("127.0.0.1", "Run any PowerShell it writes", "Run PowerShell on Web 01 (web01.corp.contoso.com), Web 02 (web02.corp.contoso.com)",
+            "web01.corp.contoso.com (Web 01)\nweb02.corp.contoso.com (Web 02)",
             "Get-Service W3SVC, WAS | Select-Object Name, Status\nRestart-Service W3SVC -Force", "2 lines, 79 characters", Array.Empty<string>()), "agent-approval.png");
+
+        var lab = string.Join("\n", Enumerable.Range(1, 12).Select(i => $"lab{i:00}.corp.contoso.com (Lab {i:00})"));
+        await Window(new AgentApprovalDialog("127.0.0.1", "Restart and shut down PCs", "Restart now, closing apps with unsaved work: 12 PCs (Lab 01 (lab01.corp.contoso.com), …)",
+            lab, null, null, Array.Empty<string>()), "agent-approval-many.png");
+
+        await Window(new AgentApprovalDialog("127.0.0.1", "Run any PowerShell it writes", "Run PowerShell on 12 PCs (Lab 01 (lab01.corp.contoso.com), …)",
+            lab, string.Join("\n", Enumerable.Range(1, 40).Select(i => $"Write-Output 'line {i}'")), "40 lines, 911 characters",
+            Array.Empty<string>()), "agent-approval-script.png");
     }
 
     /// <summary>Shows a window next to the main one, captures it and closes it.</summary>
