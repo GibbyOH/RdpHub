@@ -26,12 +26,16 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
         "and some may be turned off; if a tool says so, tell the user rather than retrying. " +
         "Commands run as the PC's saved account or the user's default admin account. " +
         "To work inside an open session, call screenshot_session first and give click, drag and scroll points in that screenshot's pixels. " +
+        "Sessions work in the background, so the user can keep using other tabs. Only one agent at a time can control a session: " +
+        "check inUseByAnotherAgent in list_open_sessions, and leave those to the other agent. " +
+        "Agents that run inside one program, such as subagents, count as one: give each its own PC. " +
         "PCs listed with protocol \"vnc\" (for example Macs) only support sessions and wake: remote actions such as run_powershell, " +
         "restart and sign-out work on Windows PCs only. In a Mac session, \"cmd\" in press_keys is the Command key.";
 
     private const int MaxParallel = 6;
     private const int MaxOutputChars = 20_000;
     private const int MaxScriptChars = 100_000;
+    private const int MaxNameChars = 100;
     private static readonly TimeSpan PerPcTimeout = TimeSpan.FromMinutes(2);
 
     private static readonly JsonSerializerOptions Json = new()
@@ -42,7 +46,7 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
         Converters = { new JsonStringEnumConverter() },
     };
 
-    private string Client => http.HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    private string Client => AgentServer.ClientOf(http.HttpContext);
 
     private CancellationToken Aborted => http.HttpContext?.RequestAborted ?? CancellationToken.None;
 
@@ -104,7 +108,7 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
     public async Task<string> ListSignedInUsers([Description("PC name or address.")] string pc)
     {
         var target = WindowsOnly(Find(pc));
-        await Authorize(AgentCapability.ViewSignedInUsers, $"List signed-in users on {Label(target)}", null, target);
+        await Authorize(AgentCapability.ViewSignedInUsers, $"List signed-in users on {AgentText.Label(target)}", null, target);
         var sessions = await host.ListSessionsAsync(target);
         return Serialize(sessions.Where(s => s.IsUserSession)
             .Select(s => new { sessionId = s.Id, user = s.Account, state = s.Describe(), client = s.ClientName }));
@@ -120,21 +124,22 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
             .Concat(host.Scripts.Select(s => new { name = s.Name, builtIn = false, script = (string?)null })));
     }
 
-    [McpServerTool(Name = "list_open_sessions", ReadOnly = true, Idempotent = true), Description("Lists the sessions (Remote Desktop and VNC) open in RDP Hub's tabs.")]
+    [McpServerTool(Name = "list_open_sessions", ReadOnly = true, Idempotent = true), Description("Lists the sessions (Remote Desktop and VNC) open in RDP Hub's tabs, and which ones another agent is working in.")]
     public async Task<string> ListOpenSessions()
     {
         await Authorize(AgentCapability.ViewPcs, "List open sessions");
-        return Serialize(host.OpenSessions.Select(c => new { name = c.Title, address = c.Address, protocol = c.IsVnc ? "vnc" : "rdp" }));
+        return Serialize(host.OpenSessions.Select(c => new { name = c.Title, address = c.Address, protocol = c.IsVnc ? "vnc" : "rdp",
+            inUseByAnotherAgent = host.IsUsedByAnotherAgent(c, Client) ? true : (bool?)null }));
     }
 
     // ---- Sessions ---------------------------------------------------------------------------------------------
 
     [McpServerTool(Name = "open_session", OpenWorld = true),
-     Description("Opens a Remote Desktop session to a PC in a new RDP Hub tab. If no password is saved the user signs in; once it's signed in (see list_open_sessions), screenshot_session and the keyboard and mouse tools work in it.")]
+     Description("Opens a Remote Desktop session to a PC in a new RDP Hub tab, in the background: the user's own tab stays in front. If no password is saved the user signs in; once it's signed in (see list_open_sessions), screenshot_session and the keyboard and mouse tools work in it.")]
     public async Task<string> OpenSession([Description("PC name or address.")] string pc)
     {
         var target = Find(pc);
-        await Authorize(AgentCapability.OpenSessions, $"Open a session to {Label(target)}", null, target);
+        await Authorize(AgentCapability.OpenSessions, $"Open a session to {AgentText.Label(target)}", null, target);
         return await host.OpenSessionAsync(target);
     }
 
@@ -149,8 +154,9 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
         if (string.IsNullOrWhiteSpace(script)) throw new McpException("The script is empty.");
         if (script.Length > MaxScriptChars) throw new McpException($"The script is too long (over {MaxScriptChars} characters).");
         var targets = WindowsOnly(FindAll(pcs));
-        await Authorize(AgentCapability.RunPowerShell, $"Run PowerShell on {Names(targets)}", script, targets);
-        return await RunOnAll(targets, script);
+        var toRun = AgentText.NormalizeLineBreaks(script); // The user approves exactly the text that runs.
+        await Authorize(AgentCapability.RunPowerShell, $"Run PowerShell on {AgentText.Names(targets)}", toRun, targets);
+        return await RunOnAll(targets, "Run PowerShell", toRun);
     }
 
     [McpServerTool(Name = "run_saved_script", Destructive = true, OpenWorld = true),
@@ -162,8 +168,9 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
         var snippet = RemoteScript.BuiltIn.Concat(host.Scripts).FirstOrDefault(s => string.Equals(s.Name, scriptName.Trim(), StringComparison.OrdinalIgnoreCase))
             ?? throw new McpException($"There's no script called “{scriptName}”. Call list_scripts to see them.");
         var targets = WindowsOnly(FindAll(pcs));
-        await Authorize(AgentCapability.RunSavedScripts, $"Run “{snippet.Name}” on {Names(targets)}", snippet.Script, targets);
-        return await RunOnAll(targets, snippet.Script);
+        var toRun = AgentText.NormalizeLineBreaks(snippet.Script);
+        await Authorize(AgentCapability.RunSavedScripts, $"Run “{snippet.Name}” on {AgentText.Names(targets)}", toRun, targets);
+        return await RunOnAll(targets, $"Run “{snippet.Name}”", toRun);
     }
 
     // ---- Power ------------------------------------------------------------------------------------------------
@@ -188,11 +195,11 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
     public async Task<string> CancelRestartOrShutdown([Description("PC names or addresses.")] string[] pcs)
     {
         var targets = WindowsOnly(FindAll(pcs));
-        await Authorize(AgentCapability.RestartAndShutDown, $"Cancel any pending restart or shutdown on {Names(targets)}", null, targets);
+        await Authorize(AgentCapability.RestartAndShutDown, $"Cancel any pending restart or shutdown on {AgentText.Names(targets)}", null, targets);
         var lines = new List<string>();
         foreach (var target in targets)
         {
-            lines.Add(await Attempt(target, async () => await host.AbortPowerAsync(target) ? "cancelled" : "nothing was scheduled"));
+            lines.Add(await Attempt(target, "Cancel restart or shutdown", async () => await host.AbortPowerAsync(target) ? "cancelled" : "nothing was scheduled"));
         }
         return string.Join("\n", lines);
     }
@@ -205,9 +212,9 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
     {
         var target = WindowsOnly(Find(pc));
         var session = await Session(target, sessionId);
-        await Authorize(AgentCapability.SignOutAndMessage, $"Sign {session.Account} out of {Label(target)} (session {sessionId})",
+        await Authorize(AgentCapability.SignOutAndMessage, $"Sign {session.Account} out of {AgentText.Label(target)} (session {sessionId})",
             "Apps open in that session close and unsaved work is lost.", target);
-        await host.SignOutAsync(target, session);
+        await Logged($"Sign {session.Account} out of {AgentText.Label(target)}", () => host.SignOutAsync(target, session));
         return $"Signed {session.Account} out of {target.Title}.";
     }
 
@@ -218,11 +225,12 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
         [Description("The message text.")] string message)
     {
         if (string.IsNullOrWhiteSpace(message)) throw new McpException("The message is empty.");
+        message = AgentText.NormalizeLineBreaks(message);
         if (message.Length > 2000) throw new McpException("The message is too long (over 2000 characters).");
         var target = WindowsOnly(Find(pc));
         var session = await Session(target, sessionId);
-        await Authorize(AgentCapability.SignOutAndMessage, $"Send a message to {session.Account} on {Label(target)}", message, target);
-        await host.SendMessageAsync(target, session, message);
+        await Authorize(AgentCapability.SignOutAndMessage, $"Send a message to {session.Account} on {AgentText.Label(target)}", message, target);
+        await Logged($"Send a message to {session.Account} on {AgentText.Label(target)}", () => host.SendMessageAsync(target, session, message));
         return $"Message shown to {session.Account} on {target.Title}.";
     }
 
@@ -253,8 +261,10 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
     public async Task<string> WakePcs([Description("PC names or addresses.")] string[] pcs)
     {
         var targets = FindAll(pcs);
-        await Authorize(AgentCapability.Wake, $"Wake {Names(targets)}", null, targets);
-        return await host.WakeAsync(targets);
+        await Authorize(AgentCapability.Wake, $"Wake {AgentText.Names(targets)}", null, targets);
+        var result = "";
+        await Logged($"Wake {AgentText.Names(targets)}", async () => result = await host.WakeAsync(targets), () => result);
+        return result;
     }
 
     // ---- Library ----------------------------------------------------------------------------------------------
@@ -278,12 +288,14 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
         {
             throw new McpException($"“{address}” isn't a valid PC name or address.");
         }
+        if (name?.Trim().Length > MaxNameChars) throw new McpException($"The name is too long (over {MaxNameChars} characters).");
+        RequirePlainName(name);
         var groupId = GroupId(group);
         var pc = new Connection
         {
             Host = hostName, Port = port, Protocol = kind, DisplayName = name?.Trim() ?? "", GroupId = groupId, Source = ConnectionSource.AddedByAgent,
         };
-        await Authorize(AgentCapability.EditLibrary, $"Add PC {Label(pc)}" + (group is null ? "" : $" to “{group}”"));
+        await Authorize(AgentCapability.EditLibrary, $"Add PC {AgentText.Label(pc)}" + (group is null ? "" : $" to “{group}”"), null, pc);
         await host.UpdateLibraryAsync(d => d.WithConnection(pc));
         return $"Saved {pc.Title} ({pc.Address}).";
     }
@@ -293,7 +305,7 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
     {
         var target = Find(pc);
         var groupId = GroupId(group);
-        await Authorize(AgentCapability.EditLibrary, $"Move {Label(target)} to {group ?? "Ungrouped"}", null, target);
+        await Authorize(AgentCapability.EditLibrary, $"Move {AgentText.Label(target)} to {group ?? "Ungrouped"}", null, target);
         await host.UpdateLibraryAsync(d => Change(d, target.Id, c => c with { GroupId = groupId }));
         return $"Moved {target.Title} to {group ?? "Ungrouped"}.";
     }
@@ -303,8 +315,9 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
     {
         var target = Find(pc);
         var name = newName.Trim();
-        if (name.Length is 0 or > 100) throw new McpException("The new name must be 1 to 100 characters.");
-        await Authorize(AgentCapability.EditLibrary, $"Rename {Label(target)} to “{name}”", null, target);
+        if (name.Length is 0 or > MaxNameChars) throw new McpException($"The new name must be 1 to {MaxNameChars} characters.");
+        RequirePlainName(name);
+        await Authorize(AgentCapability.EditLibrary, $"Rename {AgentText.Label(target)} to “{name}”", null, target);
         await host.UpdateLibraryAsync(d => Change(d, target.Id, c => c with { DisplayName = name }));
         return $"Renamed to {name}.";
     }
@@ -313,7 +326,8 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
     public async Task<string> CreateGroup([Description("Group name.")] string name)
     {
         var trimmed = name.Trim();
-        if (trimmed.Length is 0 or > 100) throw new McpException("The group name must be 1 to 100 characters.");
+        if (trimmed.Length is 0 or > MaxNameChars) throw new McpException($"The group name must be 1 to {MaxNameChars} characters.");
+        RequirePlainName(trimmed);
         if (host.Library.FindGroupByName(trimmed) is not null) throw new McpException($"A group called “{trimmed}” already exists.");
         await Authorize(AgentCapability.EditLibrary, $"Create group “{trimmed}”");
         await host.UpdateLibraryAsync(d => d.WithGroup(Group.Create(trimmed)));
@@ -327,19 +341,20 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
         if (delaySeconds is < 0 or > PowerAction.MaxDelaySeconds) throw new McpException("The delay must be 0 to 86400 seconds.");
         if (message is { Length: > 500 }) throw new McpException("The message is too long (over 500 characters).");
         var targets = WindowsOnly(FindAll(pcs));
-        var action = new PowerAction(kind, delaySeconds, string.IsNullOrWhiteSpace(message) ? null : message.Trim(), force);
+        var action = new PowerAction(kind, delaySeconds, string.IsNullOrWhiteSpace(message) ? null : AgentText.NormalizeLineBreaks(message.Trim()), force);
         var when = delaySeconds == 0 ? "now" : $"in {TimeSpan.FromSeconds(delaySeconds):g}";
-        await Authorize(AgentCapability.RestartAndShutDown, $"{action.Verb} {Names(targets)} {when}" + (force ? ", closing apps with unsaved work" : ""),
+        // What it does comes before the PCs, so a long list of names can't push it out of the summary.
+        await Authorize(AgentCapability.RestartAndShutDown, $"{action.Verb} {when}{(force ? ", closing apps with unsaved work" : "")}: {AgentText.Names(targets)}",
             action.Message is null ? null : $"Message to signed-in users: {action.Message}", targets);
         var lines = new List<string>();
         foreach (var target in targets)
         {
-            lines.Add(await Attempt(target, async () => { await host.PowerAsync(target, action); return $"{action.Verb.ToLowerInvariant()} accepted"; }));
+            lines.Add(await Attempt(target, action.Verb, async () => { await host.PowerAsync(target, action); return $"{action.Verb.ToLowerInvariant()} accepted"; }));
         }
         return string.Join("\n", lines);
     }
 
-    private async Task<string> RunOnAll(IReadOnlyList<Connection> targets, string script)
+    private async Task<string> RunOnAll(IReadOnlyList<Connection> targets, string what, string script)
     {
         using var gate = new SemaphoreSlim(MaxParallel);
         var results = await Task.WhenAll(targets.Select(async target =>
@@ -352,11 +367,18 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
                 try
                 {
                     var result = await host.RunPowerShellAsync(target, script, timeout.Token);
+                    LogResult(what, $"{AgentText.Label(target)}: {result.Outcome}, {result.Duration.TotalSeconds:0.0} s"); // Not the output: it can be private.
                     var output = result.Output.Length > MaxOutputChars ? result.Output[..MaxOutputChars] + "\n… (output cut short)" : result.Output;
                     return new { pc = target.Title, address = target.Address, outcome = result.Outcome.ToString(), seconds = Math.Round(result.Duration.TotalSeconds, 1), output };
                 }
+                catch (OperationCanceledException)
+                {
+                    LogResult(what, $"{AgentText.Label(target)}: stopped before it answered; it may have run in part");
+                    throw;
+                }
                 catch (McpException ex)
                 {
+                    LogResult(what, $"{AgentText.Label(target)}: not run ({ex.Message})");
                     return new { pc = target.Title, address = target.Address, outcome = "NotRun", seconds = 0.0, output = ex.Message };
                 }
             }
@@ -368,14 +390,34 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
         return Serialize(results);
     }
 
-    private static async Task<string> Attempt(Connection target, Func<Task<string>> action)
+    /// <summary>Writes what came of an approved request to the agent log, next to the line saying it was approved.</summary>
+    private void LogResult(string what, string result) => host.Log(Client, "result", $"{what} | {result}");
+
+    private async Task Logged(string what, Func<Task> action, Func<string>? describe = null)
     {
         try
         {
-            return $"{target.Title}: {await action()}";
+            await action();
+            LogResult(what, describe?.Invoke() ?? "done");
+        }
+        catch (Exception ex)
+        {
+            LogResult(what, $"failed ({ex.Message})");
+            throw;
+        }
+    }
+
+    private async Task<string> Attempt(Connection target, string what, Func<Task<string>> action)
+    {
+        try
+        {
+            var outcome = await action();
+            LogResult(what, $"{AgentText.Label(target)}: {outcome}");
+            return $"{target.Title}: {outcome}";
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            LogResult(what, $"{AgentText.Label(target)}: failed ({ex.Message})");
             return $"{target.Title}: failed ({ex.Message})";
         }
     }
@@ -402,16 +444,17 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
         return pcs;
     }
 
+    private static void RequirePlainName(string? name)
+    {
+        if (name is not null && !AgentText.IsPlainName(name.Trim()))
+        {
+            throw new McpException("The name can't contain line breaks or invisible characters.");
+        }
+    }
+
     private Guid? GroupId(string? group) =>
         group is null ? null
             : host.Library.FindGroupByName(group)?.Id ?? throw new McpException($"There's no group called “{group}”. Use create_group first.");
-
-    /// <summary>"DC01 (dc01.corp.contoso.com)": the address is always shown so a renamed PC can't hide its real target.</summary>
-    private static string Label(Connection pc) =>
-        string.Equals(pc.Title, pc.Address, StringComparison.OrdinalIgnoreCase) ? pc.Address : $"{pc.Title} ({pc.Address})";
-
-    private static string Names(IReadOnlyList<Connection> pcs) =>
-        pcs.Count <= 6 ? string.Join(", ", pcs.Select(Label)) : $"{pcs.Count} PCs ({string.Join(", ", pcs.Take(5).Select(Label))}, …)";
 
     private static string Serialize(object value) => JsonSerializer.Serialize(value, Json);
 }

@@ -22,7 +22,6 @@ public static class RdpMouse
     private const uint WmMouseMove = 0x0200;
     private const uint WmLButtonDown = 0x0201;
     private const uint WmLButtonUp = 0x0202;
-    private const uint WmLButtonDblClk = 0x0203;
     private const uint WmRButtonDown = 0x0204;
     private const uint WmRButtonUp = 0x0205;
     private const uint WmMButtonDown = 0x0207;
@@ -59,9 +58,6 @@ public static class RdpMouse
     public static void Down(IntPtr window, MouseButton button, Point at) => Post(window, DownMessage(button), Mask(button), at);
 
     public static void Up(IntPtr window, MouseButton button, Point at) => Post(window, UpMessage(button), 0, at);
-
-    /// <summary>The second click of a double-click, which Windows reports as a double-click message instead of a down.</summary>
-    public static void DoubleClickDown(IntPtr window, Point at) => Post(window, WmLButtonDblClk, MkLButton, at);
 
     public static int Mask(MouseButton button) => button switch
     {

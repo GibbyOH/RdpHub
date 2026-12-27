@@ -9,17 +9,17 @@ public sealed record SessionScreenshot(byte[] Png, Size Image, Size Desktop);
 
 /// <summary>
 /// What an agent can do inside an open, signed-in session tab. Points are on the remote desktop. Called on the main
-/// window's thread with the session's tab in front, one action at a time.
+/// window's thread, one action at a time, with the session drawn: in front, or in its own window off screen.
 /// </summary>
 public interface ISessionDriver
 {
     /// <summary>The remote desktop's size in pixels.</summary>
     Size DesktopSize { get; }
 
-    /// <summary>The desktop size when the agent last took a screenshot of this signed-in session, if it has.</summary>
-    Size? ScreenshotDesktopSize { get; }
+    /// <summary>The desktop size when <paramref name="agent"/> last took a screenshot of this signed-in session, if it has.</summary>
+    Size? PicturedSize(string agent);
 
-    SessionScreenshot Screenshot();
+    SessionScreenshot Screenshot(string agent);
 
     Task MoveMouseAsync(Point to, CancellationToken cancellationToken);
 

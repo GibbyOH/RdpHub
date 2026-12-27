@@ -25,7 +25,8 @@ public sealed partial class MainForm
         }
     }
 
-    private void ConnectTo(Connection? stale, bool chooseAccount = false)
+    /// <param name="inBackground">An agent asked for it: the user's own tab stays in front.</param>
+    private void ConnectTo(Connection? stale, bool chooseAccount = false, bool inBackground = false)
     {
         if (stale is null || Current(stale) is not { } connection)
         {
@@ -36,11 +37,15 @@ public sealed partial class MainForm
         var existing = _sessions.FirstOrDefault(s => s.Connection.Id == connection.Id);
         if (existing is not null && existing.State != SessionState.Disconnected)
         {
-            ShowTab(existing);
+            if (!inBackground)
+            {
+                ShowTab(existing);
+            }
             return;
         }
         if (existing is not null)
         {
+            inBackground &= !ReferenceEquals(_activeKey, existing); // The new session takes the place of the ended one in front.
             RemoveSession(existing);
         }
 
@@ -57,11 +62,12 @@ public sealed partial class MainForm
         {
             return;
         }
-        StartSession(latest, credential);
+        StartSession(latest, credential, inBackground);
     }
 
     /// <param name="credential">A user name and password, or a smart card certificate and PIN.</param>
-    private void StartSession(Connection connection, StoredCredential credential)
+    /// <param name="inBackground">Leave the user's own tab in front.</param>
+    private void StartSession(Connection connection, StoredCredential credential, bool inBackground = false)
     {
         if (IsDisposed || Disposing)
         {
@@ -71,7 +77,10 @@ public sealed partial class MainForm
         var open = _sessions.FirstOrDefault(s => s.Connection.Id == connection.Id && s.State != SessionState.Disconnected);
         if (open is not null)
         {
-            ShowTab(open);
+            if (!inBackground)
+            {
+                ShowTab(open);
+            }
             return;
         }
 
@@ -86,6 +95,8 @@ public sealed partial class MainForm
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
+        view.OpenedByAgent = inBackground;
+        view.FallbackSize = _paneSize;
         view.StateChanged += (_, _) => OnSessionStateChanged(view);
         view.LoggedIn += (_, _) => ReinstallHotkeys();
         view.Ended += (_, e) => OnSessionEnded(view, e);
@@ -96,7 +107,18 @@ public sealed partial class MainForm
         _sessions.Add(view);
         _content.Controls.Add(view);
         _tabStrip.AddTab(view, connection.Title);
-        ShowTab(view);
+        if (inBackground)
+        {
+            // Behind the tab in front rather than hidden, since the control can only start in a visible window. It stays in
+            // the main window until it's signed in, so any prompt of its own (a certificate, a card PIN) opens where the user is.
+            view.SendToBack();
+            view.Visible = true;
+            SetStatus($"An agent opened {connection.Title} in a background tab.");
+        }
+        else
+        {
+            ShowTab(view);
+        }
         _content.PerformLayout(); // The view must have its real size before the desktop size is chosen.
 
         try
@@ -186,6 +208,10 @@ public sealed partial class MainForm
         {
             view.FocusSession();
         }
+        else if (!ReferenceEquals(_activeKey, view) && view.State != SessionState.Connecting)
+        {
+            PutAway(view); // Opened by an agent behind the tab in front.
+        }
         RefreshConnections();
     }
 
@@ -209,17 +235,19 @@ public sealed partial class MainForm
             {
                 // A VNC session has no Windows account to act with (SignedInAs), but its failed password is still the one to forget.
                 var failed = view.Connection.IsVnc ? view.AttemptedCredential : view.SignedInAs;
+                var staysInBackground = view.OpenedByAgent && !ReferenceEquals(_activeKey, view);
                 RemoveSession(view);
                 // A password that failed: forget it if it was this PC's own saved one, and ask again. A profile's password is
-                // shared by other PCs, so it stays; the prompt offers to update it.
-                if (failed is not null && OwnCredential(view.Connection) == failed)
+                // shared by other PCs, so it stays; the prompt offers to update it. So does the password of an account that's
+                // locked, disabled or expired: it's still right once the account works again.
+                if (e.IsWrongPassword && failed is not null && OwnCredential(view.Connection) == failed)
                 {
                     TryDeleteCredential(view.Connection);
                 }
                 var credential = ResolveCredential(view.Connection, $"Sign-in failed: {e.Message}");
                 if (credential is not null && Current(view.Connection) is { } connection)
                 {
-                    StartSession(connection, credential);
+                    StartSession(connection, credential, inBackground: staysInBackground);
                 }
                 return;
             }
@@ -257,6 +285,8 @@ public sealed partial class MainForm
         {
             return;
         }
+        // The session may be recorded while another tab is in front, so its own tab says so too.
+        _tabStrip.SetTitle(view, (view.IsRecording ? "● " : "") + view.Connection.Title);
         if (ReferenceEquals(_activeKey, view))
         {
             Text = SessionWindowTitle(view);
@@ -314,6 +344,7 @@ public sealed partial class MainForm
         }
         HideSidebar(); // It may be showing this session's thumbnail, which Dispose frees.
         ForgetAgentGrants(view.AgentSessionId);
+        ForgetTurns(view);
         _sessions.RemoveAt(index);
         _tabStrip.RemoveTab(view);
         if (ReferenceEquals(_activeKey, view))
@@ -347,14 +378,24 @@ public sealed partial class MainForm
         _home.Visible = ReferenceEquals(key, HomeKey);
         foreach (var session in _sessions)
         {
-            session.Visible = ReferenceEquals(session, key);
+            if (ReferenceEquals(session, key))
+            {
+                BringBack(session);
+            }
+            else
+            {
+                PutAway(session);
+            }
         }
         // Re-install the keyboard hook so it stays ahead of the session's own keyboard capture.
         ReinstallHotkeys();
         if (key is SessionView view)
         {
             Text = SessionWindowTitle(view);
-            view.FocusSession();
+            if (!view.IsInBackground)
+            {
+                view.FocusSession();
+            }
         }
         else
         {
@@ -390,6 +431,10 @@ public sealed partial class MainForm
         var entries = new List<SidebarEntry> { new(HomeKey, "Home", $"{_data.Connections.Count} saved PCs", Ui.P.Accent) };
         entries.AddRange(_sessions.Select(s => new SidebarEntry(s, s.Connection.Title, s.Connection.Address, SessionColor(s), s.Thumbnail)));
         _sidebar.ShowOver(_content, entries, _activeKey);
+        if (_activeKey is SessionView covered)
+        {
+            covered.IsCovered = true;
+        }
     }
 
     private void HideSidebar()
@@ -401,6 +446,7 @@ public sealed partial class MainForm
         _sidebar.Visible = false;
         if (_activeKey is SessionView view)
         {
+            view.IsCovered = false;
             view.FocusSession();
         }
     }

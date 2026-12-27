@@ -33,7 +33,7 @@ public sealed partial class MainForm
     {
         var done = new List<string>();
         var problems = new List<string>();
-        IReadOnlyList<HyperVMachine>? vms = null;
+        var lookup = new HyperVLookup(host => ListVmsOnAsync(new[] { host }), rediscover => ListHyperVMachinesAsync(rediscover));
 
         foreach (var target in targets)
         {
@@ -41,18 +41,8 @@ public sealed partial class MainForm
             var mayBeVm = target.MacAddress is null || WakeScripts.IsHyperVMac(target.MacAddress) || target.HyperVHost is not null;
             if (mayBeVm)
             {
-                // Its own host first (quick), then the rest of the hosts group or the hosts found earlier.
-                var vm = target.HyperVHost is { } pinned
-                    ? WakeScripts.Match(await ListVmsOnAsync(new[] { pinned }), target.MacAddress, target.Title, target.Host)
-                    : null;
-                vms ??= vm is null ? await ListHyperVMachinesAsync(rediscover: false) : Array.Empty<HyperVMachine>();
-                vm ??= WakeScripts.Match(vms, target.MacAddress, target.Title, target.Host);
-                if (vm is null && !_hyperVHostsRediscovered && !Core.Remote.HyperVHosts.UsesGroup(_data, _settings))
-                {
-                    // A host may have been added since the last search: look again once.
-                    vms = await ListHyperVMachinesAsync(rediscover: true);
-                    vm = WakeScripts.Match(vms, target.MacAddress, target.Title, target.Host);
-                }
+                // Hosts are searched for again at most once per run, and never when they come from a group.
+                var vm = await lookup.FindAsync(target, () => !_hyperVHostsRediscovered && !Core.Remote.HyperVHosts.UsesGroup(_data, _settings));
                 if (vm is not null)
                 {
                     RememberHost(target, vm.Host);
@@ -188,7 +178,8 @@ public sealed partial class MainForm
     /// <summary>Remembers which host a VM was found on, so the next wake asks that host first.</summary>
     private void RememberHost(Connection target, string host)
     {
-        if (!string.Equals(target.HyperVHost, host, StringComparison.OrdinalIgnoreCase) && Current(target) is { } current)
+        if (!string.Equals(target.HyperVHost, host, StringComparison.OrdinalIgnoreCase) && Current(target) is { } current
+            && WakeDetails.IsSameMachine(current.Host, target.Host)) // Not if it was pointed at another machine meanwhile.
         {
             SaveLibrary(_data.WithConnection(current with { HyperVHost = host }));
         }

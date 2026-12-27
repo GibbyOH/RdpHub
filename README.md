@@ -55,22 +55,23 @@ A personal remote desktop manager that adds the things Windows App doesn't have:
   - **Connecting:** agents such as Claude Code connect to RDP Hub's MCP server at `http://localhost:47830/mcp`, using an access token kept in Windows Credential Manager. **Copy setup command** gives the ready-made `claude mcp add` line.
   - **Who:** this PC only, or listed addresses and networks too.
   - **What:** each kind of action is set to **Off**, **Ask me** or **Allow**. The kinds are: viewing PCs, signed-in users, opening sessions, saved scripts, any PowerShell, restart/shut down, sign out/message, wake, editing the library, seeing open sessions' screens, using the keyboard and mouse in open sessions, and recording open sessions.
-  - **Ask me:** shows the request with the real address and the full script, to approve or deny. It's denied automatically after two minutes.
+  - **Ask me:** shows the request with every PC's real address and the full script, to approve or deny. Invisible characters are marked, and the text you see is exactly what runs. It's denied automatically after two minutes.
   - **Agent-added PCs:** always ask, and only use a password saved for that PC.
-  - **Log:** every request is written to `agent-log.txt`.
+  - **Log:** every request is written to `agent-log.txt`. For scripts, restarts and shutdowns, sign-outs, messages and wakes, so is what came of it, but never a script's output.
   - **Tools:** list_pcs, list_groups, list_signed_in_users, list_scripts, list_open_sessions, open_session, run_powershell, run_saved_script, restart_pcs, shut_down_pcs, cancel_restart_or_shutdown, sign_out_user, send_message, wake_pcs, add_pc, move_pc, rename_pc, create_group.
   - **Working inside a session** (screenshot_session, click, move_mouse, drag, scroll, type_text, press_keys):
-    - Works on a signed-in session tab, which is brought to the front. The agent takes a screenshot, then clicks and types at points in that picture. Large desktops are scaled down to about 1.1 megapixels.
+    - Works in the background on a signed-in session: your own tab stays in front and keeps the keyboard, and a minimized RDP Hub stays minimized. The exception is when RDP Hub has to ask you something, which brings its window up. Sessions an agent opens start in a background tab too. The agent takes a screenshot, then clicks and types at points in that picture. Large desktops are scaled down to about 1.1 megapixels.
     - Keys go in through the RDP control's own SendKeys and mouse input as messages to the session, so your own keyboard and pointer aren't used. Typing uses this PC's keyboard layout.
     - Both default to **Ask me**. The prompt says up front that approving covers that signed-in session for 10 minutes; controlling it includes seeing it. The approval ends when the session closes or reconnects, and denying any request from that agent ends all of its approvals.
+    - Only one agent at a time can control a session. Others are refused until it has been idle there for 2 minutes, and then have to take a new screenshot first. They can work in other sessions meanwhile. Agents on this PC are told apart by their program and process id, which the approval prompt and log show. Agents inside one program (such as subagents), or on the same other PC, count as one, so give each its own server.
     - One action runs at a time, and none while an approval prompt is open. Clicks use the agent's latest screenshot, so if the desktop has changed size since then, RDP Hub asks the agent for a new screenshot instead of clicking in the wrong place.
-    - Sessions to the PC RDP Hub runs on are refused. Screenshots come only from RDP Hub's own window, never by copying the screen, so windows on top of it (an approval prompt, a password manager) are never sent.
+    - Sessions to the PC RDP Hub runs on are refused. Screenshots come only from RDP Hub's own windows, never by copying the screen, so windows on top of it (an approval prompt, a password manager) are never sent.
   - **Recording demos** (start_recording, stop_recording):
     - Records a signed-in session to an MP4 in `Videos\RDP Hub`, at up to 1920×1080 and 15 frames a second, using Windows' own H.264 encoder (hardware when there is one). RDP Hub picks the file name; agents can't choose where files go.
     - The agent's pointer is drawn into the video, with a ring on each click, and its moves glide while recording, since the agent's input never moves the real cursor.
-    - Defaults to **Ask me**, once per recording; stopping never asks. While recording, the window title starts with "● Recording". It stops when the agent stops it, you choose **Session → Stop recording**, the session ends or its tab closes, after 30 minutes, or when RDP Hub quits (which waits a few seconds for the file to finish).
+    - Defaults to **Ask me**, once per recording; stopping never asks. While recording, the session's tab is marked ●, and the window title starts with "● Recording" when it's in front. It stops when the agent stops it, you choose **Session → Stop recording**, the session ends or its tab closes, after 30 minutes, or when RDP Hub quits (which waits a few seconds for the file to finish).
     - If your Videos folder syncs to OneDrive, recordings are uploaded there too; the approval prompt says so.
-    - Keep the session's tab in front: when it's hidden or RDP Hub is minimized, the video holds the last picture.
+    - It keeps recording while you use other tabs or minimize RDP Hub.
     - With the keyboard and mouse an agent can do anything you could do in that session, including running commands, so it gets around the per-script approval for PowerShell. Only allow it for sessions you'd hand over.
 - **Backup and restore** (File menu):
   - **Back up PCs and groups…** saves an encrypted `.rdpbackup` file with your groups and PCs, including addresses, ports, MAC addresses, Hyper-V hosts and smart card redirection. It never includes user names, and passwords are never in RDP Hub's files.
@@ -98,7 +99,7 @@ A personal remote desktop manager that adds the things Windows App doesn't have:
 
 ## Install it
 
-Download the installer from the [Releases](../../releases) page. The installers aren't code-signed yet, so Windows SmartScreen asks first: choose **More info → Run anyway**. If you build it yourself, run `installer\Output\RdpHub-Setup-<version>.exe`. One installer works on Intel/AMD and ARM64 (Snapdragon) PCs and installs the matching native build. `rdphub_arm64_setup_<version>.exe` is a smaller, ARM64-only installer; either one upgrades the other. .NET is included, so nothing else is needed. By default it installs for the current user without an admin prompt; choose "everyone" in the wizard to install for all users. Uninstalling asks whether to keep your saved PCs and settings.
+Download the installer from the [Releases](../../releases) page. The installers are signed by **Quantex Secure LLC**. Windows SmartScreen may still ask about a new release: choose **More info** and check that the publisher is Quantex Secure LLC before you run it. If it shows another publisher or an unknown one, don't run it. If you build it yourself, run `installer\Output\RdpHub-Setup-<version>.exe`. One installer works on Intel/AMD and ARM64 (Snapdragon) PCs and installs the matching native build. `rdphub_arm64_setup_<version>.exe` is a smaller, ARM64-only installer; either one upgrades the other. .NET is included, so nothing else is needed. By default it installs for the current user without an admin prompt; choose "everyone" in the wizard to install for all users. Uninstalling asks whether to keep your saved PCs and settings.
 
 To build the installer (needs [Inno Setup 6](https://jrsoftware.org/isdl.php)):
 
@@ -120,7 +121,7 @@ The build signs the app's files, both installers and their uninstallers (needs t
 dist/RdpHub.exe
 ```
 
-Needs the .NET 8 Desktop Runtime. Data lives in `%APPDATA%\RdpHub` (`library.json`, `settings.json`). Passwords are kept in Windows Credential Manager under `RdpHub:<host>`, never in those files.
+Needs the .NET 10 Desktop Runtime and the ASP.NET Core 10 Runtime. Data lives in `%APPDATA%\RdpHub` (`library.json`, `settings.json`). Passwords are kept in Windows Credential Manager under `RdpHub:<host>`, never in those files.
 
 To rebuild:
 

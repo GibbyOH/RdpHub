@@ -12,7 +12,9 @@ public enum SessionState
     Disconnected,
 }
 
-public sealed record SessionEndedEventArgs(int Reason, string Message, bool IsUserInitiated, bool IsLogonFailure);
+/// <param name="IsLogonFailure">The sign-in failed, for any reason to do with the account.</param>
+/// <param name="IsWrongPassword">It failed because of the password itself, so a saved one is no good any more.</param>
+public sealed record SessionEndedEventArgs(int Reason, string Message, bool IsUserInitiated, bool IsLogonFailure, bool IsWrongPassword);
 
 /// <summary>
 /// One session tab: an RDP desktop (<see cref="RdpSessionView"/>) or a VNC screen (<see cref="VncSessionView"/>). Shows
@@ -114,5 +116,9 @@ public abstract partial class SessionView : UserControl, ISessionDriver
             DisposeChrome();
         }
         base.Dispose(disposing);
+        if (disposing)
+        {
+            DisposeStage();
+        }
     }
 }

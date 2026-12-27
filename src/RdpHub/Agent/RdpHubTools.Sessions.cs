@@ -31,13 +31,13 @@ public sealed partial class RdpHubTools
         "Denying any agent request ends its approvals.";
 
     [McpServerTool(Name = "screenshot_session", ReadOnly = true),
-     Description("Takes a picture of an open, signed-in session's remote desktop (its tab is brought to the front). Large desktops are scaled down; " +
+     Description("Takes a picture of an open, signed-in session's remote desktop. Works in the background: the user's own tab stays in front. Large desktops are scaled down; " +
                  "give click, drag and scroll points in this picture's pixels. Take a new one after the desktop changes size.")]
     public async Task<CallToolResult> ScreenshotSession([Description("PC name or address of an open session (see list_open_sessions).")] string pc)
     {
         var target = Find(pc);
-        await Authorize(AgentCapability.ViewSessionScreens, $"See the screen of the session to {Label(target)} for {GrantMinutes}", ScreenNote, target);
-        var shot = await host.DriveSessionAsync(target, d => Task.FromResult(d.Screenshot()), Aborted);
+        await Authorize(AgentCapability.ViewSessionScreens, $"See the screen of the session to {AgentText.Label(target)} for {GrantMinutes}", ScreenNote, target);
+        var shot = await host.DriveSessionAsync(target, Client, SessionUse.Look, d => Task.FromResult(d.Screenshot(Client)), Aborted);
         var info = Serialize(new
         {
             pc = target.Title,
@@ -145,16 +145,16 @@ public sealed partial class RdpHubTools
         var target = Find(pc);
         var details = typed is null ? ControlNote : $"{ControlNote}\n\nText to type:\n{typed}";
         await Authorize(AgentCapability.ControlSessions,
-            $"Control the session to {Label(target)} (keyboard, mouse and screen) for {GrantMinutes}, starting with: {action}", details, target);
+            $"Control the session to {AgentText.Label(target)} (keyboard, mouse and screen) for {GrantMinutes}, starting with: {action}", details, target);
         var aborted = Aborted;
-        return await host.DriveSessionAsync(target, d => run(d, aborted), aborted);
+        return await host.DriveSessionAsync(target, Client, SessionUse.Control, d => run(d, aborted), aborted);
     }
 
-    /// <summary>A point on the agent's latest screenshot, on the desktop. Refused if the desktop has changed size since.</summary>
-    private static Point At(ISessionDriver session, int x, int y)
+    /// <summary>A point on this agent's latest screenshot, on the desktop. Refused if the desktop has changed size since.</summary>
+    private Point At(ISessionDriver session, int x, int y)
     {
         var desktop = session.DesktopSize;
-        if (session.ScreenshotDesktopSize is not { } pictured)
+        if (session.PicturedSize(Client) is not { } pictured)
         {
             throw new McpException("Take a screenshot_session first, then give points in its pixels.");
         }

@@ -62,7 +62,7 @@ public static class WakeScripts
     }
 
     /// <summary>
-    /// Starts one VM on its host, identified by MAC (or by name when no MAC is known). The VM name is only used
+    /// Starts one VM on its host, identified by MAC (or by name when no VM there has that MAC). The VM name is only used
     /// if it's plain text, and is passed base64-encoded so it can't alter the script.
     /// </summary>
     public static string StartVm(string vmName, string? mac)
@@ -72,7 +72,10 @@ public static class WakeScripts
         return
             $"$name = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{nameB64}'))\n" +
             $"$mac = '{macHex}'\n" +
-            "$vm = Get-VM | Where-Object { ($mac -and (($_ | Get-VMNetworkAdapter).MacAddress -contains $mac)) -or $_.Name -eq $name } | Select-Object -First 1\n" +
+            "$all = Get-VM\n" +
+            "$vm = $null\n" +
+            "if ($mac) { $vm = $all | Where-Object { ($_ | Get-VMNetworkAdapter).MacAddress -contains $mac } | Select-Object -First 1 }\n" +
+            "if (-not $vm) { $vm = $all | Where-Object { $_.Name -eq $name } | Select-Object -First 1 }\n" +
             $"if (-not $vm) {{ '{NotHereMarker}'; return }}\n" +
             $"if ($vm.State -eq 'Running') {{ '{AlreadyRunningMarker}'; return }}\n" +
             "Start-VM -VM $vm -ErrorAction Stop\n" +

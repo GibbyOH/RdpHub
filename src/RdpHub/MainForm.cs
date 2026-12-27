@@ -5,6 +5,7 @@ using RdpHub.Platform;
 using RdpHub.Sessions;
 using RdpHub.UI;
 using RdpHub.UI.Fluent;
+using StatusBar = RdpHub.UI.StatusBar; // Not the old Windows Forms control of that name.
 
 namespace RdpHub;
 
@@ -97,6 +98,11 @@ public sealed partial class MainForm : Form
     {
         if (disposing)
         {
+            // Those in the window go with it; one in the background has a window of its own.
+            foreach (var session in _sessions.Where(s => s.IsInBackground).ToArray())
+            {
+                session.Dispose();
+            }
             ThemeManager.Changed -= OnThemeChanged;
             _hotkeys.Dispose();
             _scanCancellation?.Dispose();
@@ -120,6 +126,7 @@ public sealed partial class MainForm : Form
         _content.Controls.Add(_sidebar);
         _content.Resize += (_, _) =>
         {
+            RememberPaneSize();
             if (_sidebar.Visible)
             {
                 _sidebar.Bounds = new Rectangle(_content.ClientSize.Width - _sidebar.PanelWidth, 0, _sidebar.PanelWidth, _content.ClientSize.Height);
@@ -172,12 +179,15 @@ public sealed partial class MainForm : Form
 
     private void SetStatus(string text) => _statusBar.Message = text;
 
-    private void SaveLibrary(HubData data)
+    /// <summary>Takes on the new library and saves it. False when saving failed (the user has been told).</summary>
+    private bool SaveLibrary(HubData data)
     {
         _data = data;
+        var saved = false;
         try
         {
             _libraryStore.Save(data);
+            saved = true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -186,6 +196,7 @@ public sealed partial class MainForm : Form
         RefreshGroups();
         RefreshConnections();
         RefreshCredentialsWindow();
+        return saved;
     }
 
     private void SaveSettings(AppSettings settings)

@@ -59,7 +59,7 @@ public static class RdpKeyboard
     /// <summary>A lone Shift tap. The control can swallow the first keys it's sent, so this goes first (harmlessly).</summary>
     public static IReadOnlyList<KeyStroke> Primer() => KeyStrokes.Press(new[] { KeyData(VkShift, GetKeyboardLayout(0)) });
 
-    /// <summary>Sends one batch (at most 20 strokes) to the control. Call on the control's thread, with it focused.</summary>
+    /// <summary>Sends one batch (at most 20 strokes) to the control. Call on the control's thread; it doesn't need the focus.</summary>
     public static void Send(object ocx, IReadOnlyList<KeyStroke> batch)
     {
         if (batch.Count is 0 or > KeyStrokes.MaxPerCall)

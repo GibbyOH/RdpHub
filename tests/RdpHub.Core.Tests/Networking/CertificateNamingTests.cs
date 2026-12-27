@@ -23,7 +23,7 @@ public sealed class CertificateNamingTests
         }
         using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
         // SChannel needs the private key in a form it can load, so round-trip through PFX.
-        return new X509Certificate2(cert.Export(X509ContentType.Pfx));
+        return X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pfx), password: null);
     }
 
     [Theory]

@@ -311,7 +311,7 @@ public sealed partial class MainForm
     {
         var targets = candidates.Where(c => explicitRequest || (c.MacAddress is null && _macLearnAttempted.Add(c.Id))).ToArray();
         if (targets.Length == 0) return;
-        var learned = new Dictionary<Guid, string>();
+        var learned = new Dictionary<Guid, (string Host, string Mac)>();
         var failed = new List<string>();
         foreach (var target in targets)
         {
@@ -326,7 +326,7 @@ public sealed partial class MainForm
                 // Only trust the adapter that actually carries the address we reach the PC on.
                 mac = adapters.FirstOrDefault(a => a.Ips.Contains(address.ToString())).Mac;
             }
-            if (mac is not null) learned[target.Id] = mac;
+            if (mac is not null) learned[target.Id] = (target.Host, mac);
             else if (explicitRequest)
             {
                 failed.Add(account.Allowed
@@ -339,7 +339,10 @@ public sealed partial class MainForm
         if (learned.Count > 0)
         {
             SaveLibrary(learned.Aggregate(_data, (data, kv) =>
-                data.Connections.FirstOrDefault(c => c.Id == kv.Key) is { } c ? data.WithConnection(c with { MacAddress = kv.Value }) : data));
+                // Not if it was pointed at another machine meanwhile: this is the old one's MAC.
+                data.Connections.FirstOrDefault(c => c.Id == kv.Key && WakeDetails.IsSameMachine(c.Host, kv.Value.Host)) is { } c
+                    ? data.WithConnection(c with { MacAddress = kv.Value.Mac })
+                    : data));
         }
         if (explicitRequest)
         {

@@ -67,6 +67,15 @@ public sealed class WakeScriptsTests
     }
 
     [Fact]
+    public void StartVm_WithAMac_UsesTheNameOnlyWhenNoVmHasThatMac()
+    {
+        var script = WakeScripts.StartVm("CA01", "00-15-5D-4F-07-16");
+
+        Assert.True(script.IndexOf("-contains $mac", StringComparison.Ordinal) < script.IndexOf("$_.Name -eq $name", StringComparison.Ordinal));
+        Assert.Contains("if (-not $vm) { $vm = $all | Where-Object { $_.Name -eq $name }", script);
+    }
+
+    [Fact]
     public void Relay_EmbedsTheMagicPacketBytes()
     {
         var script = WakeScripts.Relay("01-02-03-04-05-06");

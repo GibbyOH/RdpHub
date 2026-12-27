@@ -50,6 +50,18 @@ public sealed class SessionTabStrip : Control
         Invalidate();
     }
 
+    public void SetTitle(object key, string title)
+    {
+        var index = _tabs.FindIndex(t => Equals(t.Key, key));
+        if (index >= 0)
+        {
+            _tabs[index] = _tabs[index] with { Title = title };
+            Invalidate();
+        }
+    }
+
+    public string? TitleOf(object key) => _tabs.Find(t => Equals(t.Key, key))?.Title;
+
     public void SetStatus(object key, Color color)
     {
         var index = _tabs.FindIndex(t => Equals(t.Key, key));

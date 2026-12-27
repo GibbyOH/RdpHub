@@ -3,7 +3,7 @@
   <!-- End-to-end check of RDP Hub's agent (MCP) server against a fake RDP Hub with demo data. Run: dotnet run -c Release -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWindowsForms>true</UseWindowsForms>

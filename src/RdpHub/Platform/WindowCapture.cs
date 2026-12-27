@@ -38,6 +38,18 @@ public static class WindowCapture
         }
     }
 
+    /// <summary>
+    /// Has Windows start keeping a picture of a new off-screen top-level window. The first capture of one always comes
+    /// out black, so this takes that one and drops it.
+    /// </summary>
+    public static void Prepare(IntPtr topLevelWindow)
+    {
+        if (GetWindowRect(topLevelWindow, out var area) && area.Width > 0 && area.Height > 0 && TryPrintWindow(topLevelWindow, area, out var blank))
+        {
+            blank.Dispose();
+        }
+    }
+
     /// <summary>Scales a capture down to <paramref name="size"/> (if smaller) and encodes it as PNG.</summary>
     public static byte[] ToPng(Bitmap image, Size size)
     {

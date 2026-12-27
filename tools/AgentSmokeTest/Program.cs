@@ -52,6 +52,22 @@ async Task<(bool IsError, string Text)> Call(string tool, object args)
     return (result?["isError"]?.GetValue<bool>() == true || body?["error"] is not null, text.Length > 0 ? text : body?.ToJsonString() ?? "");
 }
 
+async Task<bool> CallFromCurl(string tool)
+{
+    var start = new System.Diagnostics.ProcessStartInfo("curl.exe") { RedirectStandardInput = true, RedirectStandardOutput = true, CreateNoWindow = true };
+    foreach (var arg in new[] { "-s", "-X", "POST", "-H", "Content-Type: application/json", "-H", "Accept: application/json, text/event-stream",
+        "-H", $"Authorization: Bearer {token}", "--data", "@-", $"http://127.0.0.1:{port}/mcp" })
+    {
+        start.ArgumentList.Add(arg);
+    }
+    using var curl = System.Diagnostics.Process.Start(start)!;
+    await curl.StandardInput.WriteAsync(JsonSerializer.Serialize(new { jsonrpc = "2.0", id = ++id, method = "tools/call", @params = new { name = tool, arguments = new { } } }));
+    curl.StandardInput.Close();
+    var answer = await curl.StandardOutput.ReadToEndAsync();
+    await curl.WaitForExitAsync();
+    return answer.Contains("\"result\"");
+}
+
 var init = new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "smoke", version = "1" } };
 Check("no token is refused (401)", (await Rpc("initialize", init, bearer: null)).Status == HttpStatusCode.Unauthorized);
 Check("wrong token is refused (401)", (await Rpc("initialize", init, bearer: "nope")).Status == HttpStatusCode.Unauthorized);
@@ -143,6 +159,19 @@ Check("click refuses an unknown button", badButton.IsError && badButton.Text.Con
 var typed = await Call("type_text", new { pc = "WEB01", text = "Get-Date" });
 Check("type_text types the text", !typed.IsError && host.Session.Actions.LastOrDefault() == "type Get-Date", typed.Text);
 
+// Two agents on this PC share an address, so each is known by its program and process id as well.
+var me = $"this PC, {System.Diagnostics.Process.GetCurrentProcess().ProcessName} ({Environment.ProcessId})";
+Check("an agent on this PC is known by its program", host.LastUse == (me, SessionUse.Control), host.LastUse.ToString());
+await Call("screenshot_session", new { pc = "WEB01" });
+Check("a screenshot only counts as looking", host.LastUse == (me, SessionUse.Look), host.LastUse.ToString());
+var otherProgram = await CallFromCurl("list_groups");
+Check("another program on this PC is a different agent", otherProgram && host.LogLines.Last().StartsWith("this PC, curl ("), host.LogLines.Last());
+host.UsedByAnother = host.Library.Connections[0];
+var inUse = JsonNode.Parse((await Call("list_open_sessions", new { })).Text)!.AsArray();
+Check("list_open_sessions says which sessions another agent is using",
+    inUse[0]?["inUseByAnotherAgent"]?.GetValue<bool>() == true && inUse[1]?["inUseByAnotherAgent"] is null, inUse.ToJsonString());
+
+
 var noSession = await Call("screenshot_session", new { pc = "SQL01" });
 Check("a PC without an open session gives a helpful error", noSession.IsError && noSession.Text.Contains("open_session"), noSession.Text);
 
@@ -167,6 +196,71 @@ Check("stop_recording when nothing is recording explains", notRecording.IsError 
 host.Permissions = new AgentPermissions { RecordSessions = AgentPermission.Off };
 var recordOff = await Call("start_recording", new { pc = "WEB01" });
 Check("record Off is refused", recordOff.IsError && recordOff.Text.Contains("don't allow agents") && !host.Session.IsRecording, recordOff.Text);
+
+host.Permissions = new AgentPermissions { RunPowerShell = AgentPermission.Ask, RestartAndShutDown = AgentPermission.Ask, EditLibrary = AgentPermission.Allow };
+host.Approve = true;
+await Call("run_powershell", new { pcs = new[] { "WEB01" }, script = "# list disks\rStop-Service W3SVC" });
+Check("a lone carriage return is approved and run as the line break it is", host.LastDetails == "# list disks\nStop-Service W3SVC"
+    && host.LastScript == host.LastDetails, $"{host.LastDetails} / {host.LastScript}");
+Check("the log says what came of a script", host.LogLines.Any(l => l.Contains("result Run PowerShell | WEB01 (web01.corp.contoso.com): Succeeded")),
+    string.Join(" | ", host.LogLines.TakeLast(2)));
+
+var many = Enumerable.Range(1, 9).Select(i => $"lab{i}.corp.contoso.com").ToArray();
+foreach (var address in many) await Call("add_pc", new { address });
+await Call("restart_pcs", new { pcs = many, force = true });
+Check("the prompt is given every PC, not just those the summary names", host.LastTargets.Select(t => t.Host).SequenceEqual(many), host.LastTargets.Count.ToString());
+Check("closing apps comes before the PC names", host.LastSummary?.StartsWith("Restart now, closing apps with unsaved work: 9 PCs (") == true, host.LastSummary ?? "(none)");
+Check("the log says what came of a restart on each PC", many.All(m => host.LogLines.Any(l => l.Contains("result Restart | " + m))), "");
+var longName = await Call("add_pc", new { address = "x01.corp.contoso.com", name = new string('x', 101) });
+Check("add_pc refuses a name long enough to hide the address", longName.IsError && longName.Text.Contains("too long"), longName.Text);
+
+var trickName = await Call("add_pc", new { address = "x02.corp.contoso.com", name = "Lab\n\n\nprinter" });
+Check("add_pc refuses a name with line breaks", trickName.IsError && trickName.Text.Contains("line breaks"), trickName.Text);
+
+// The real approval window: whatever the text, the script and the buttons have to be in view together.
+var wide = new string('W', 300);
+var worst = new[] { wide, wide, wide };
+foreach (var (name, summary, targets, details, warnings) in new (string, string, string?, string?, string[])[]
+{
+    ("a command after 150 spaces", "Run PowerShell on WEB01", null, "Get-Date" + new string(' ', 150) + ";Stop-Computer", Array.Empty<string>()),
+    ("a command after 150 tabs", "Run PowerShell on WEB01", null, "Get-Date" + new string('\t', 150) + ";Stop-Computer", Array.Empty<string>()),
+    ("a command just past the edge", "Run PowerShell on WEB01", null, new string('x', 66) + "         ;Stop-Computer", Array.Empty<string>()),
+    ("an ordinary request", "Run PowerShell on WEB01", null, "hostname", Array.Empty<string>()),
+    ("a long summary, a PC list and warnings", wide, string.Join("\n", many), "hostname", worst),
+    ("warnings full of line breaks", "Run PowerShell on Lab", null, "hostname", new[] { "Lab" + new string('\n', 90) + "x" }),
+    ("no text to show", wide, null, null, worst),
+})
+{
+    var problem = "";
+    var ui = new Thread(() =>
+    {
+        using var dialog = new RdpHub.UI.AgentApprovalDialog("127.0.0.1", "Run any PowerShell it writes", summary, targets, details, "1 line", warnings)
+        {
+            StartPosition = FormStartPosition.Manual, Location = new Point(40, 40), Opacity = 0,
+        };
+        dialog.Show();
+        var area = Screen.FromControl(dialog).WorkingArea;
+        if (!area.Contains(new Rectangle(area.Left, dialog.Top, 1, dialog.Height))) problem = $"window {dialog.Bounds} is off the screen {area}";
+        var buttons = dialog.Controls.OfType<FlowLayoutPanel>().Single();
+        if (buttons.Bottom > dialog.ClientSize.Height) problem = "the buttons are cut off";
+        var box = dialog.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<TextBox>()).FirstOrDefault(b => b.Text == details);
+        if (details is not null && (box is null || box.Height < 90 || box.Parent!.Bottom > buttons.Top)) problem = $"the script box is {box?.Height} high";
+        if (box is not null && details is not null)
+        {
+            var past = Enumerable.Range(0, details.Length).Where(i => !char.IsWhiteSpace(details[i])).Any(i => box.GetPositionFromCharIndex(i).X >= box.ClientSize.Width);
+            if (past) problem = "text runs past the right edge";
+        }
+        var header = dialog.Controls.OfType<Panel>().Single(p => p.AutoScroll && p is not FlowLayoutPanel);
+        var labels = header.Controls.OfType<Label>().ToArray();
+        var lastWarning = labels.Where(l => l.Text.StartsWith("⚠")).Select(l => l.Top).DefaultIfEmpty(0).Max();
+        if (lastWarning > labels.Single(l => l.Text == summary).Top) problem = "a warning comes after the summary";
+        dialog.Close();
+    });
+    ui.SetApartmentState(ApartmentState.STA);
+    ui.Start();
+    ui.Join();
+    Check($"approval window fits: {name}", problem.Length == 0, problem);
+}
 
 Check("requests were logged", host.LogLines.Count >= 6, host.LogLines.Count.ToString());
 
@@ -221,12 +315,14 @@ internal sealed class FakeHost : IAgentHost
     public HubData Library { get; private set; }
     public IReadOnlyDictionary<Guid, Reachability> Status { get; }
     public IReadOnlyList<CommandSnippet> Scripts { get; } = Array.Empty<CommandSnippet>();
-    public IReadOnlyList<Connection> OpenSessions { get; } = Array.Empty<Connection>();
+    public IReadOnlyList<Connection> OpenSessions => Library.Connections.Take(2).ToArray();
 
     public AgentPermissions Permissions { get; set; } = new();
     public bool Approve { get; set; }
     public string? LastDetails { get; private set; }
     public string? LastSummary { get; private set; }
+    public string? LastScript { get; private set; }
+    public IReadOnlyList<Connection> LastTargets { get; private set; } = Array.Empty<Connection>();
     public List<string> Ran { get; } = new();
     public List<string> Power { get; } = new();
     public List<string> LogLines { get; } = new();
@@ -241,6 +337,7 @@ internal sealed class FakeHost : IAgentHost
             case AgentPermission.Ask:
                 LastDetails = details;
                 LastSummary = summary;
+                LastTargets = targets;
                 if (!Approve) throw new McpException("The user denied this request in RDP Hub.");
                 break;
         }
@@ -250,6 +347,7 @@ internal sealed class FakeHost : IAgentHost
     public Task<CommandResult> RunPowerShellAsync(Connection pc, string script, CancellationToken cancellationToken)
     {
         lock (Ran) Ran.Add(pc.Host);
+        LastScript = script;
         return Task.FromResult(new CommandResult(CommandOutcome.Succeeded, pc.Title + "-OUTPUT", TimeSpan.FromSeconds(1)));
     }
 
@@ -263,8 +361,13 @@ internal sealed class FakeHost : IAgentHost
     public Task<string> WakeAsync(IReadOnlyList<Connection> pcs) => Task.FromResult("woken");
     public Task<string> OpenSessionAsync(Connection pc) => Task.FromResult("opened");
     public FakeSession Session { get; } = new();
-    public async Task<T> DriveSessionAsync<T>(Connection pc, Func<ISessionDriver, Task<T>> action, CancellationToken cancellationToken)
+    public (string Client, SessionUse Use) LastUse { get; private set; }
+    public Connection? UsedByAnother { get; set; }
+    public bool IsUsedByAnotherAgent(Connection pc, string client) => pc == UsedByAnother;
+    public async Task<T> DriveSessionAsync<T>(Connection pc, string client, SessionUse use, Func<ISessionDriver, Task<T>> action,
+        CancellationToken cancellationToken)
     {
+        LastUse = (client, use);
         if (pc.Host != "web01.corp.contoso.com") throw new McpException($"There's no signed-in session to {pc.Title} open in RDP Hub. Use open_session.");
         try
         {
@@ -284,15 +387,16 @@ internal sealed class FakeSession : ISessionDriver
 {
     public List<string> Actions { get; } = new();
     public Size DesktopSize { get; } = new(2560, 1440);
-    public Size? ScreenshotDesktopSize { get; private set; }
+    private readonly HashSet<string> _pictured = new();
+    public Size? PicturedSize(string agent) => _pictured.Contains(agent) ? DesktopSize : null;
 
-    public SessionScreenshot Screenshot()
+    public SessionScreenshot Screenshot(string agent)
     {
         var (w, h) = AgentScreen.ImageSize(DesktopSize.Width, DesktopSize.Height);
         using var bitmap = new Bitmap(w, h);
         using var stream = new MemoryStream();
         bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
-        ScreenshotDesktopSize = DesktopSize;
+        _pictured.Add(agent);
         return new SessionScreenshot(stream.ToArray(), new Size(w, h), DesktopSize);
     }
 
