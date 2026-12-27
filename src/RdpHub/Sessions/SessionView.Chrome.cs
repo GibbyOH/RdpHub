@@ -13,7 +13,7 @@ public abstract partial class SessionView
     /// <summary>Snapshots what the session currently shows on screen (only works while it is visible).</summary>
     public void CaptureThumbnail()
     {
-        if (!Visible || State != SessionState.Connected || !IsHandleCreated || Width < 50 || Height < 50)
+        if (!Visible || IsInBackground || State != SessionState.Connected || !IsHandleCreated || Width < 50 || Height < 50)
         {
             return;
         }

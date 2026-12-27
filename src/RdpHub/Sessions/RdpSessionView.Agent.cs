@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using RdpHub.Agent;
 using RdpHub.Core.Agent;
 using RdpHub.Core.Input;
@@ -8,11 +9,14 @@ namespace RdpHub.Sessions;
 /// <summary>The RDP session's side of agent control: keyboard and mouse input sent to the remote desktop's window.</summary>
 public sealed partial class RdpSessionView
 {
+    private const int MaxKeyAttempts = 10;
     private bool _agentKeysPrimed;
 
     public override Size DesktopSize => RdpMouse.ClientSize(InputWindow());
 
-    protected override Bitmap CaptureDesktop() => WindowCapture.Capture(InputWindow());
+    protected override Bitmap CaptureDesktop() => IsCovered
+        ? throw new InvalidOperationException("The user has the session list open over this session. Try again in a few seconds.")
+        : WindowCapture.Capture(InputWindow());
 
     protected override void MovePointerNow(Point to) => RdpMouse.Move(InputWindow(), to);
 
@@ -23,14 +27,7 @@ public sealed partial class RdpSessionView
         for (var i = 0; i < clicks; i++)
         {
             MarkClick(at);
-            if (i == 1 && button == MouseButton.Left)
-            {
-                RdpMouse.DoubleClickDown(window, at);
-            }
-            else
-            {
-                RdpMouse.Down(window, button, at);
-            }
+            RdpMouse.Down(window, button, at); // The remote PC works out double-clicks; the control drops a double-click message.
             try
             {
                 await Task.Delay(StepPause, cancellationToken);
@@ -98,25 +95,38 @@ public sealed partial class RdpSessionView
     {
         if (!_agentKeysPrimed)
         {
-            SendBatch(RdpKeyboard.Primer());
+            await SendBatchAsync(RdpKeyboard.Primer(), cancellationToken);
             _agentKeysPrimed = true;
             await Task.Delay(StepPause, cancellationToken);
         }
         foreach (var batch in batches)
         {
             // Checked before every batch: the tab may have closed or dropped while typing.
-            SendBatch(batch);
+            await SendBatchAsync(batch, cancellationToken);
             await Task.Delay(StepPause, cancellationToken);
         }
     }
 
-    private void SendBatch(IReadOnlyList<KeyStroke> batch)
+    /// <summary>
+    /// Sends keys without focusing the control, so the user can keep typing elsewhere. Straight after its focus or mouse
+    /// state changes the control can refuse a batch (sending none of it), so that's tried again.
+    /// </summary>
+    private async Task SendBatchAsync(IReadOnlyList<KeyStroke> batch, CancellationToken cancellationToken)
     {
-        InputWindow();
-        // Key combinations only reach the session while the control has focus.
-        _rdp.Focus();
-        var ocx = _rdp.GetOcx() ?? throw new InvalidOperationException("The remote desktop control isn't ready.");
-        RdpKeyboard.Send(ocx, batch);
+        for (var attempt = 1; ; attempt++)
+        {
+            InputWindow();
+            var ocx = _rdp.GetOcx() ?? throw new InvalidOperationException("The remote desktop control isn't ready.");
+            try
+            {
+                RdpKeyboard.Send(ocx, batch);
+                return;
+            }
+            catch (COMException) when (attempt < MaxKeyAttempts)
+            {
+                await Task.Delay(StepPause, cancellationToken);
+            }
+        }
     }
 
     private void ReleaseButton(IntPtr window, MouseButton button, Point at)

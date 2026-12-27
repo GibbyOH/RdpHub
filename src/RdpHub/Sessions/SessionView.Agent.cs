@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using RdpHub.Agent;
 using RdpHub.Core.Agent;
 using RdpHub.Core.Input;
@@ -19,7 +20,10 @@ public abstract partial class SessionView
     /// <summary>The remote desktop's size in pixels. Throws when the session isn't signed in.</summary>
     public abstract Size DesktopSize { get; }
 
-    public Size? ScreenshotDesktopSize { get; private set; }
+    // Per agent: one agent's new picture says nothing about the points another gives from its older one.
+    private ImmutableDictionary<string, Size> _picturedSizes = ImmutableDictionary<string, Size>.Empty;
+
+    public Size? PicturedSize(string agent) => _picturedSizes.TryGetValue(agent, out var size) ? size : null;
 
     /// <summary>The whole remote desktop at its own size. Throws <see cref="InvalidOperationException"/> when it can't be pictured.</summary>
     protected abstract Bitmap CaptureDesktop();
@@ -27,13 +31,13 @@ public abstract partial class SessionView
     /// <summary>Puts the remote pointer at a desktop point, no buttons held.</summary>
     protected abstract void MovePointerNow(Point to);
 
-    public SessionScreenshot Screenshot()
+    public SessionScreenshot Screenshot(string agent)
     {
         using var capture = CaptureDesktop();
         var (width, height) = AgentScreen.ImageSize(capture.Width, capture.Height);
         var image = new Size(width, height);
         var png = WindowCapture.ToPng(capture, image);
-        ScreenshotDesktopSize = capture.Size;
+        _picturedSizes = _picturedSizes.SetItem(agent, capture.Size);
         return new SessionScreenshot(png, image, capture.Size);
     }
 
@@ -53,7 +57,7 @@ public abstract partial class SessionView
     protected virtual void ResetAgentState()
     {
         AgentSessionId = Guid.NewGuid();
-        ScreenshotDesktopSize = null;
+        _picturedSizes = _picturedSizes.Clear();
         _agentPointer = null;
         _agentClick = null;
     }

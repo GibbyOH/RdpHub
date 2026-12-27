@@ -36,7 +36,7 @@ public sealed partial class MainForm : IAgentHost
     private readonly object _grantsLock = new();
     private AgentGrants _agentGrants = AgentGrants.Empty;
     private readonly SemaphoreSlim _driveGate = new(1, 1);
-    // A tab that was just brought to the front may still be resizing its desktop to the pane.
+    // A session that was just moved off screen to be drawn may still be resizing its desktop to the pane.
     private static readonly TimeSpan SessionSettle = TimeSpan.FromMilliseconds(600);
 
     private string AgentLogPath => Path.Combine(Path.GetDirectoryName(_settingsStore.FilePath)!, "agent-log.txt");
@@ -126,6 +126,12 @@ public sealed partial class MainForm : IAgentHost
         }
         // Checked before any prompt, so the user is never asked about a session that isn't there to approve.
         var sessionId = isSession ? await SignedInSessionIdAsync(targets, client, logDetail) : (Guid?)null;
+        // Nor about one another agent is working in.
+        if (sessionId is not null && capability != AgentCapability.ViewSessionScreens && IsHeldByAnother(targets[0].Id, client))
+        {
+            Log(client, "refused (in use)", logDetail);
+            RefuseIfHeld(targets[0].Id, client, targets[0].Title);
+        }
 
         // A PC an agent added itself always needs the user's say-so, whatever the setting.
         var agentAdded = targets.Select(Current).Where(c => c?.Source == ConnectionSource.AddedByAgent).Select(c => c!.Title).ToArray();
@@ -272,11 +278,12 @@ public sealed partial class MainForm : IAgentHost
 
     Task<string> IAgentHost.OpenSessionAsync(Connection pc) => OnUiAsync(() =>
     {
-        ConnectTo(pc);
-        return Task.FromResult($"Opening a session to {pc.Title} in RDP Hub. If no password is saved, the user is asked to sign in.");
+        ConnectTo(pc, inBackground: true);
+        return Task.FromResult($"Opening a session to {pc.Title} in RDP Hub, without switching the user's tab. If no password is saved, the user is asked to sign in.");
     });
 
-    Task<T> IAgentHost.DriveSessionAsync<T>(Connection pc, Func<ISessionDriver, Task<T>> action, CancellationToken cancellationToken) =>
+    Task<T> IAgentHost.DriveSessionAsync<T>(Connection pc, string client, SessionUse use, Func<ISessionDriver, Task<T>> action,
+        CancellationToken cancellationToken) =>
         OnUiAsync(async () =>
         {
             // One agent action at a time, and none while an approval prompt is open: the user is reading it.
@@ -287,21 +294,19 @@ public sealed partial class MainForm : IAgentHost
                 _approvalGate.Release();
                 var view = SignedInSession(pc)
                     ?? throw new McpException($"There's no signed-in session to {pc.Title} open in RDP Hub. Use open_session, then wait for the user to sign in.");
-                if (WindowState == FormWindowState.Minimized)
+                BeginTurn(view, client, use);
+                _drivenSession = view; // From here, a tab switch or minimize moves it off screen instead of hiding it.
+                if (EnsureDrawn(view))
                 {
-                    WindowState = FormWindowState.Normal;
-                    await Task.Delay(SessionSettle, cancellationToken);
-                }
-                if (!ReferenceEquals(_activeKey, view))
-                {
-                    ShowTab(view);
                     await Task.Delay(SessionSettle, cancellationToken);
                 }
                 if (!ReferenceEquals(SignedInSession(pc), view))
                 {
                     throw new McpException($"The session to {pc.Title} closed or reconnected. Take a new screenshot.");
                 }
-                return await action(view);
+                var result = await action(view);
+                EndTurn(view, client, use);
+                return result;
             }
             catch (Exception ex) when (ex is not (McpException or OperationCanceledException))
             {
@@ -309,6 +314,7 @@ public sealed partial class MainForm : IAgentHost
             }
             finally
             {
+                _drivenSession = null;
                 _driveGate.Release();
             }
         });

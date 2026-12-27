@@ -98,6 +98,11 @@ public sealed partial class MainForm : Form
     {
         if (disposing)
         {
+            // Those in the window go with it; one in the background has a window of its own.
+            foreach (var session in _sessions.Where(s => s.IsInBackground).ToArray())
+            {
+                session.Dispose();
+            }
             ThemeManager.Changed -= OnThemeChanged;
             _hotkeys.Dispose();
             _scanCancellation?.Dispose();
@@ -121,6 +126,7 @@ public sealed partial class MainForm : Form
         _content.Controls.Add(_sidebar);
         _content.Resize += (_, _) =>
         {
+            RememberPaneSize();
             if (_sidebar.Visible)
             {
                 _sidebar.Bounds = new Rectangle(_content.ClientSize.Width - _sidebar.PanelWidth, 0, _sidebar.PanelWidth, _content.ClientSize.Height);

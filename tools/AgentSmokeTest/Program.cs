@@ -52,6 +52,22 @@ async Task<(bool IsError, string Text)> Call(string tool, object args)
     return (result?["isError"]?.GetValue<bool>() == true || body?["error"] is not null, text.Length > 0 ? text : body?.ToJsonString() ?? "");
 }
 
+async Task<bool> CallFromCurl(string tool)
+{
+    var start = new System.Diagnostics.ProcessStartInfo("curl.exe") { RedirectStandardInput = true, RedirectStandardOutput = true, CreateNoWindow = true };
+    foreach (var arg in new[] { "-s", "-X", "POST", "-H", "Content-Type: application/json", "-H", "Accept: application/json, text/event-stream",
+        "-H", $"Authorization: Bearer {token}", "--data", "@-", $"http://127.0.0.1:{port}/mcp" })
+    {
+        start.ArgumentList.Add(arg);
+    }
+    using var curl = System.Diagnostics.Process.Start(start)!;
+    await curl.StandardInput.WriteAsync(JsonSerializer.Serialize(new { jsonrpc = "2.0", id = ++id, method = "tools/call", @params = new { name = tool, arguments = new { } } }));
+    curl.StandardInput.Close();
+    var answer = await curl.StandardOutput.ReadToEndAsync();
+    await curl.WaitForExitAsync();
+    return answer.Contains("\"result\"");
+}
+
 var init = new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "smoke", version = "1" } };
 Check("no token is refused (401)", (await Rpc("initialize", init, bearer: null)).Status == HttpStatusCode.Unauthorized);
 Check("wrong token is refused (401)", (await Rpc("initialize", init, bearer: "nope")).Status == HttpStatusCode.Unauthorized);
@@ -142,6 +158,18 @@ Check("click refuses an unknown button", badButton.IsError && badButton.Text.Con
 
 var typed = await Call("type_text", new { pc = "WEB01", text = "Get-Date" });
 Check("type_text types the text", !typed.IsError && host.Session.Actions.LastOrDefault() == "type Get-Date", typed.Text);
+
+// Two agents on this PC share an address, so each is known by its program and process id as well.
+var me = $"this PC, {System.Diagnostics.Process.GetCurrentProcess().ProcessName} ({Environment.ProcessId})";
+Check("an agent on this PC is known by its program", host.LastUse == (me, SessionUse.Control), host.LastUse.ToString());
+await Call("screenshot_session", new { pc = "WEB01" });
+Check("a screenshot only counts as looking", host.LastUse == (me, SessionUse.Look), host.LastUse.ToString());
+var otherProgram = await CallFromCurl("list_groups");
+Check("another program on this PC is a different agent", otherProgram && host.LogLines.Last().StartsWith("this PC, curl ("), host.LogLines.Last());
+host.UsedByAnother = host.Library.Connections[0];
+var inUse = JsonNode.Parse((await Call("list_open_sessions", new { })).Text)!.AsArray();
+Check("list_open_sessions says which sessions another agent is using",
+    inUse[0]?["inUseByAnotherAgent"]?.GetValue<bool>() == true && inUse[1]?["inUseByAnotherAgent"] is null, inUse.ToJsonString());
 
 
 var noSession = await Call("screenshot_session", new { pc = "SQL01" });
@@ -287,7 +315,7 @@ internal sealed class FakeHost : IAgentHost
     public HubData Library { get; private set; }
     public IReadOnlyDictionary<Guid, Reachability> Status { get; }
     public IReadOnlyList<CommandSnippet> Scripts { get; } = Array.Empty<CommandSnippet>();
-    public IReadOnlyList<Connection> OpenSessions { get; } = Array.Empty<Connection>();
+    public IReadOnlyList<Connection> OpenSessions => Library.Connections.Take(2).ToArray();
 
     public AgentPermissions Permissions { get; set; } = new();
     public bool Approve { get; set; }
@@ -333,8 +361,13 @@ internal sealed class FakeHost : IAgentHost
     public Task<string> WakeAsync(IReadOnlyList<Connection> pcs) => Task.FromResult("woken");
     public Task<string> OpenSessionAsync(Connection pc) => Task.FromResult("opened");
     public FakeSession Session { get; } = new();
-    public async Task<T> DriveSessionAsync<T>(Connection pc, Func<ISessionDriver, Task<T>> action, CancellationToken cancellationToken)
+    public (string Client, SessionUse Use) LastUse { get; private set; }
+    public Connection? UsedByAnother { get; set; }
+    public bool IsUsedByAnotherAgent(Connection pc, string client) => pc == UsedByAnother;
+    public async Task<T> DriveSessionAsync<T>(Connection pc, string client, SessionUse use, Func<ISessionDriver, Task<T>> action,
+        CancellationToken cancellationToken)
     {
+        LastUse = (client, use);
         if (pc.Host != "web01.corp.contoso.com") throw new McpException($"There's no signed-in session to {pc.Title} open in RDP Hub. Use open_session.");
         try
         {
@@ -354,15 +387,16 @@ internal sealed class FakeSession : ISessionDriver
 {
     public List<string> Actions { get; } = new();
     public Size DesktopSize { get; } = new(2560, 1440);
-    public Size? ScreenshotDesktopSize { get; private set; }
+    private readonly HashSet<string> _pictured = new();
+    public Size? PicturedSize(string agent) => _pictured.Contains(agent) ? DesktopSize : null;
 
-    public SessionScreenshot Screenshot()
+    public SessionScreenshot Screenshot(string agent)
     {
         var (w, h) = AgentScreen.ImageSize(DesktopSize.Width, DesktopSize.Height);
         using var bitmap = new Bitmap(w, h);
         using var stream = new MemoryStream();
         bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
-        ScreenshotDesktopSize = DesktopSize;
+        _pictured.Add(agent);
         return new SessionScreenshot(stream.ToArray(), new Size(w, h), DesktopSize);
     }
 

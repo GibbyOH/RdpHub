@@ -18,6 +18,7 @@ public sealed partial class RdpSessionView : SessionView
     private const int NlaRequired = 2825;
     private static readonly TimeSpan ResizeDelay = TimeSpan.FromMilliseconds(350);
     private const int MaxResizeRetries = 3;
+    private const int MinPaneSize = 50; // Smaller only when the window is minimized.
 
     private readonly AxMsRdpClient9NotSafeForScripting _rdp;
     private readonly System.Windows.Forms.Timer _resizeTimer;
@@ -87,7 +88,8 @@ public sealed partial class RdpSessionView : SessionView
             _rdp.CreateControl();
         }
 
-        var (width, height) = SessionMath.DesktopSize(ClientSize.Width, ClientSize.Height);
+        var pane = ClientSize.Width < MinPaneSize || ClientSize.Height < MinPaneSize ? FallbackSize : ClientSize;
+        var (width, height) = SessionMath.DesktopSize(pane.Width, pane.Height);
         var scale = SessionMath.DesktopScale(DeviceDpi);
         _appliedSize = (width, height);
 
@@ -131,7 +133,7 @@ public sealed partial class RdpSessionView : SessionView
         advanced.NetworkConnectionType = 6;        // LAN
         advanced.BitmapPersistence = 1;
         advanced.allowBackgroundInput = 1;
-        advanced.GrabFocusOnConnect = true;
+        advanced.GrabFocusOnConnect = false;       // The main window focuses the tab in front; a session an agent opened never takes the keyboard.
         advanced.ContainerHandledFullScreen = 1;   // RDP Hub's own window goes full screen, not the control.
         _rdp.SecuredSettings3.KeyboardHookMode = keyboardHookMode;
 
@@ -266,12 +268,8 @@ public sealed partial class RdpSessionView : SessionView
             SetState(SessionState.Connecting, $"Signing in to {Connection.Title}…");
             return;
         }
-        // The PC's own sign-in screen is the session from here on: show it and take the keyboard so typing goes to it.
+        // The PC's own sign-in screen is the session from here on. If this tab is in front, the main window gives it the keyboard.
         SetState(SessionState.Connected, "");
-        if (Visible)
-        {
-            _rdp.Focus();
-        }
     }
 
     private void OnLoginComplete()

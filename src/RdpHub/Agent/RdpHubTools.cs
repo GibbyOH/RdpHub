@@ -26,6 +26,9 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
         "and some may be turned off; if a tool says so, tell the user rather than retrying. " +
         "Commands run as the PC's saved account or the user's default admin account. " +
         "To work inside an open session, call screenshot_session first and give click, drag and scroll points in that screenshot's pixels. " +
+        "Sessions work in the background, so the user can keep using other tabs. Only one agent at a time can control a session: " +
+        "check inUseByAnotherAgent in list_open_sessions, and leave those to the other agent. " +
+        "Agents that run inside one program, such as subagents, count as one: give each its own PC. " +
         "PCs listed with protocol \"vnc\" (for example Macs) only support sessions and wake: remote actions such as run_powershell, " +
         "restart and sign-out work on Windows PCs only. In a Mac session, \"cmd\" in press_keys is the Command key.";
 
@@ -43,7 +46,7 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
         Converters = { new JsonStringEnumConverter() },
     };
 
-    private string Client => http.HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    private string Client => AgentServer.ClientOf(http.HttpContext);
 
     private CancellationToken Aborted => http.HttpContext?.RequestAborted ?? CancellationToken.None;
 
@@ -121,17 +124,18 @@ public sealed partial class RdpHubTools(IAgentHost host, IHttpContextAccessor ht
             .Concat(host.Scripts.Select(s => new { name = s.Name, builtIn = false, script = (string?)null })));
     }
 
-    [McpServerTool(Name = "list_open_sessions", ReadOnly = true, Idempotent = true), Description("Lists the sessions (Remote Desktop and VNC) open in RDP Hub's tabs.")]
+    [McpServerTool(Name = "list_open_sessions", ReadOnly = true, Idempotent = true), Description("Lists the sessions (Remote Desktop and VNC) open in RDP Hub's tabs, and which ones another agent is working in.")]
     public async Task<string> ListOpenSessions()
     {
         await Authorize(AgentCapability.ViewPcs, "List open sessions");
-        return Serialize(host.OpenSessions.Select(c => new { name = c.Title, address = c.Address, protocol = c.IsVnc ? "vnc" : "rdp" }));
+        return Serialize(host.OpenSessions.Select(c => new { name = c.Title, address = c.Address, protocol = c.IsVnc ? "vnc" : "rdp",
+            inUseByAnotherAgent = host.IsUsedByAnotherAgent(c, Client) ? true : (bool?)null }));
     }
 
     // ---- Sessions ---------------------------------------------------------------------------------------------
 
     [McpServerTool(Name = "open_session", OpenWorld = true),
-     Description("Opens a Remote Desktop session to a PC in a new RDP Hub tab. If no password is saved the user signs in; once it's signed in (see list_open_sessions), screenshot_session and the keyboard and mouse tools work in it.")]
+     Description("Opens a Remote Desktop session to a PC in a new RDP Hub tab, in the background: the user's own tab stays in front. If no password is saved the user signs in; once it's signed in (see list_open_sessions), screenshot_session and the keyboard and mouse tools work in it.")]
     public async Task<string> OpenSession([Description("PC name or address.")] string pc)
     {
         var target = Find(pc);

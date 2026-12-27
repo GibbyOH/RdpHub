@@ -147,10 +147,6 @@ public sealed partial class VncSessionView : SessionView
         ResetAgentState();
         SetState(SessionState.Connected, "");
         RaiseLoggedIn();
-        if (Visible)
-        {
-            _canvas.Focus();
-        }
 
         try
         {

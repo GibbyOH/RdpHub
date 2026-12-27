@@ -116,5 +116,9 @@ public abstract partial class SessionView : UserControl, ISessionDriver
             DisposeChrome();
         }
         base.Dispose(disposing);
+        if (disposing)
+        {
+            DisposeStage();
+        }
     }
 }

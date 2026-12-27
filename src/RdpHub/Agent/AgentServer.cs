@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Protocol;
 using RdpHub.Core.Agent;
+using RdpHub.Platform;
 
 namespace RdpHub.Agent;
 
@@ -21,6 +22,8 @@ public sealed record AgentServerOptions(int Port, bool AllowNetwork, IReadOnlyLi
 public sealed class AgentServer : IAsyncDisposable
 {
     public const string Path = "/mcp";
+
+    private static readonly object ClientKey = new();
 
     private WebApplication? _app;
 
@@ -91,6 +94,7 @@ public sealed class AgentServer : IAsyncDisposable
                 context.Response.Headers.WWWAuthenticate = "Bearer";
                 return;
             }
+            context.Items[ClientKey] = Identify(context); // Now, while the caller is sure to be connected.
             await next(context);
         });
         app.MapMcp(Path);
@@ -106,6 +110,23 @@ public sealed class AgentServer : IAsyncDisposable
         }
         _app = app;
         Options = options;
+    }
+
+    /// <summary>
+    /// Who is asking, for the log, approvals and turns: the address, or for a caller on this PC the program and its
+    /// process id, since every agent here has the same address. Agents inside one program can't be told apart.
+    /// </summary>
+    public static string ClientOf(HttpContext? context) => context?.Items[ClientKey] as string ?? "unknown";
+
+    private static string Identify(HttpContext context)
+    {
+        var connection = context.Connection;
+        var address = connection.RemoteIpAddress ?? IPAddress.None;
+        var program = connection.LocalIpAddress is { } local
+            ? CallerProcess.Describe(new IPEndPoint(address, connection.RemotePort), new IPEndPoint(local, connection.LocalPort))
+            : null;
+        // Not the address too: one program may use both 127.0.0.1 and ::1.
+        return program is null ? address.ToString() : $"this PC, {program}";
     }
 
     public async Task StopAsync()
